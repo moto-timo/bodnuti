@@ -53,6 +53,11 @@ pub struct ReviewConfig {
     /// more, with the read-only tools, and is shown only if confirmed.
     #[serde(default)]
     pub verify: bool,
+    /// Another endpoint and model for the check pass, as a `[review.check]`
+    /// table with the same keys: a local model finds, a hosted one judges
+    /// (designs/PHASE4.md). Unset: the check pass asks the review's model.
+    #[serde(default)]
+    pub check: Option<Box<ReviewConfig>>,
     /// `chat_template_kwargs.enable_thinking` for models with switchable
     /// reasoning. Unset: the model's default.
     #[serde(default)]
@@ -111,6 +116,7 @@ impl ReviewConfig {
             guides: None,
             docs: None,
             verify: false,
+            check: None,
             thinking: None,
             reasoning_effort: None,
             retry_effort: None,
@@ -1473,8 +1479,10 @@ pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
         .map(|p| crate::context::Docs::load(&crate::watch::expand(p)))
         .transpose()?;
     let deadline = Instant::now() + Duration::from_secs(config.review_minutes * 60);
+    let checker = config.check.as_deref().map(Client::new).transpose()?;
     drain(
         &client,
+        checker.as_ref().unwrap_or(&client),
         escalation.as_ref(),
         &Store::new(state),
         config,
@@ -1484,8 +1492,10 @@ pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drain(
     client: &Client,
+    checker: &Client,
     escalation: Option<&Client>,
     store: &Store,
     config: &ReviewConfig,
@@ -1544,7 +1554,7 @@ fn drain(
                 let tools = tools
                     .as_ref()
                     .filter(|_| crate::escalate::is_sha(&q.context.commit));
-                crate::verify::run(client, &q.context, &q.layer1, guides_dir, tools, r)
+                crate::verify::run(checker, &q.context, &q.layer1, guides_dir, tools, r)
             });
             down = if matches!(answer, Err(CallError::Unavailable(_))) {
                 down + 1
@@ -2184,6 +2194,18 @@ mod tests {
     }
 
     #[test]
+    fn the_check_pass_may_ask_another_endpoint() {
+        let config: ReviewConfig = toml::from_str(
+            "endpoint = \"http://localhost:11434/v1\"\nmodel = \"gpt-oss\"\nverify = true\n\
+             [check]\nendpoint = \"https://hosted.example/v1\"\nmodel = \"glm\"\nsamples = 1\n",
+        )
+        .unwrap();
+        let check = Client::new(config.check.as_deref().unwrap()).unwrap();
+        assert_eq!((check.model.as_str(), check.samples), ("glm", 1));
+        assert_eq!(Client::new(&config).unwrap().model, "gpt-oss");
+    }
+
+    #[test]
     fn the_retry_effort_is_configurable() {
         let cut = r#"{"choices":[{"message":{"content":""},"finish_reason":"length"}],"usage":{}}"#;
         let (url, seen) = stub(vec![(200, cut.into()), ok(&answer(vec![]))]);
@@ -2247,6 +2269,7 @@ mod tests {
         let far = Instant::now() + Duration::from_secs(60);
         drain(
             &client(&url),
+            &client(&url),
             None,
             &store,
             &ReviewConfig::local(&url),
@@ -2302,7 +2325,17 @@ mod tests {
         let (url, seen) = stub(vec![(500, "{}".into()); 6]);
         let far = Instant::now() + Duration::from_secs(60);
         let config = ReviewConfig::local(&url);
-        drain(&client(&url), None, &store, &config, None, now, far).unwrap();
+        drain(
+            &client(&url),
+            &client(&url),
+            None,
+            &store,
+            &config,
+            None,
+            now,
+            far,
+        )
+        .unwrap();
         assert_eq!(
             seen.lock().unwrap().len(),
             4,
@@ -2332,7 +2365,17 @@ mod tests {
         let mut config = ReviewConfig::local(&url);
         config.verify = true;
         let far = Instant::now() + Duration::from_secs(60);
-        drain(&client(&url), None, &store, &config, None, now, far).unwrap();
+        drain(
+            &client(&url),
+            &client(&url),
+            None,
+            &store,
+            &config,
+            None,
+            now,
+            far,
+        )
+        .unwrap();
         assert_eq!(store.queued().len(), 1, "unjudged: stays queued");
         assert!(store.results("oe-core", "a@x").is_empty());
     }

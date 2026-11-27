@@ -860,6 +860,11 @@ fn check(args: CheckArgs) -> Result<Report> {
             }
             None => None,
         };
+        let checker = config
+            .check
+            .as_deref()
+            .map(review::Client::new)
+            .transpose()?;
         let tree = workspace.path();
         let (mut down, mut why_down) = (0, String::new());
         for ctx in context
@@ -920,18 +925,25 @@ fn check(args: CheckArgs) -> Result<Report> {
             };
             review.push(if config.verify {
                 let tools = escalate::is_sha(&ctx.commit).then_some(&tools);
-                verify::run(&client, ctx, &layer1, config.guides.as_deref(), tools, r)
-                    .unwrap_or_else(|e| {
-                        let why = match e {
-                            review::CallError::RateLimited => "rate limited".to_string(),
-                            review::CallError::Unavailable(e) | review::CallError::Failed(e) => e,
-                        };
-                        review::Review::not_reviewed(
-                            ctx.index,
-                            &client.model,
-                            &format!("the check pass got no answer: {why}"),
-                        )
-                    })
+                verify::run(
+                    checker.as_ref().unwrap_or(&client),
+                    ctx,
+                    &layer1,
+                    config.guides.as_deref(),
+                    tools,
+                    r,
+                )
+                .unwrap_or_else(|e| {
+                    let why = match e {
+                        review::CallError::RateLimited => "rate limited".to_string(),
+                        review::CallError::Unavailable(e) | review::CallError::Failed(e) => e,
+                    };
+                    review::Review::not_reviewed(
+                        ctx.index,
+                        &client.model,
+                        &format!("the check pass got no answer: {why}"),
+                    )
+                })
             } else {
                 r
             });
