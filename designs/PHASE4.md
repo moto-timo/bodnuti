@@ -1,7 +1,7 @@
 # Design draft: bodnuti phase 4, what only a model can see
 
-Status: draft, for the maintainer to decide. Only §2 is built (branch
-phase4-checks).
+Status: draft, for the maintainer to decide. Built so far: §2 (branch
+phase4-checks) and the hybrid check pass of §1.1 (branch phase4-hybrid).
 
 Phase 3 (`PHASE3.md`) sends each patch to the model once for review and
 once more for each finding (the check pass). The clean retest of
@@ -133,6 +133,15 @@ recipe metadata:
 Cost: one more call per recipe patch, of about layer 3's size. Hosted at
 GLM-5.3's prices, about $0.02 more a patch with one sample; on a local
 GPU, only time.
+
+### 1.1 A hybrid check pass
+
+gpt-oss-20b finds the python3-pillow bugs on a 16 GB GPU or a laptop's
+integrated GPU, but its own check pass let four false findings through
+where GLM-5.3's let one or two. `[review.check]` gives the check pass
+its own endpoint and model: the local model reviews for nothing, and
+only the findings it reports go to a hosted model to be judged. On a
+laptop this also allows one sample for the review instead of three.
 
 ## 2. Checks learned from model findings
 
