@@ -7,6 +7,10 @@
 //! to LIC_FILES_CHKSUM that the commit message does not explain with a
 //! `License-Update:` line, and a use of the deprecated CVE_CHECK_IGNORE. bodnuti checks every added line rather than
 //! copying patchtest's pattern, which matches `+ ` anywhere in a line.
+//!
+//! One more reads the patch files a series carries: a Backport URL whose
+//! commit hash was cut off, which model review found on curl's
+//! CVE-2026-87865 backport and a fixed rule finds every time.
 
 use crate::finding::{Finding, Severity, Tool};
 use crate::series::{Patch, Series};
@@ -120,6 +124,28 @@ fn allows_cve_check_ignore(release: &str) -> bool {
     matches!(release, "kirkstone" | "dunfell")
 }
 
+/// The length of the commit hash an added `Upstream-Status: Backport` URL
+/// names, when it is longer than an abbreviation and shorter than a full
+/// SHA-1: cut off by accident, not shortened on purpose.
+// ponytail: GitHub, GitLab and cgit URL forms; another forge's goes unchecked.
+fn truncated_backport_hash(text: &str) -> Option<usize> {
+    let url = text
+        .trim_start()
+        .strip_prefix("Upstream-Status:")?
+        .trim_start()
+        .strip_prefix("Backport")?;
+    ["/commit/", "?id=", "&id=", ";h=", "?h="]
+        .iter()
+        .find_map(|key| {
+            let at = url.find(key)? + key.len();
+            let hex = url[at..]
+                .chars()
+                .take_while(char::is_ascii_hexdigit)
+                .count();
+            (hex > 12 && hex < 40).then_some(hex)
+        })
+}
+
 /// Findings for one patch, for a series that targets `release`.
 fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
     let text = String::from_utf8_lossy(&patch.decoded()).into_owned();
@@ -127,6 +153,22 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     for line in &lines {
+        if line.change == Change::Added
+            && (line.file.ends_with(".patch") || line.file.ends_with(".diff"))
+            && let Some(hex) = truncated_backport_hash(line.text)
+        {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.backport-hash".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(line.file.to_string()),
+                line: Some(line.number),
+                message: format!(
+                    "the Backport URL's commit hash has {hex} hexadecimal digits, not 40: it looks cut off"
+                ),
+            });
+        }
         let length = line.text.chars().count();
         if line.change == Change::Added && !line.file.ends_with(".patch") && length > MAX_LINE {
             findings.push(Finding {
@@ -212,8 +254,9 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
 }
 
 /// Lines over 200 characters, LIC_FILES_CHKSUM changes not explained in
-/// the commit message, and added CVE_CHECK_IGNORE, in every patch of a
-/// series that targets `release`, as oelint-adv names it.
+/// the commit message, added CVE_CHECK_IGNORE, and the carried patch files'
+/// Backport hashes, in every patch of a series that
+/// targets `release`, as oelint-adv names it.
 pub fn check(series: &Series, release: &str) -> Vec<Finding> {
     series
         .patches
@@ -240,6 +283,36 @@ mod tests {
             .iter()
             .map(|f| (f.check.as_str(), f.file.as_deref(), f.line))
             .collect()
+    }
+
+    #[test]
+    fn a_backport_hash_cut_off_is_reported_a_short_one_is_not() {
+        let url = |hash: &str| {
+            format!("Upstream-Status: Backport [https://github.com/curl/curl/commit/{hash}]")
+        };
+        // curl's CVE-2026-87865 backport, 26 November 2026.
+        assert_eq!(
+            truncated_backport_hash(&url("323c184b6bdf5b1988a10c0a61560")),
+            Some(29)
+        );
+        assert_eq!(truncated_backport_hash(&url(&"a".repeat(40))), None);
+        assert_eq!(
+            truncated_backport_hash(&url("323c184")),
+            None,
+            "a short hash on purpose"
+        );
+        assert_eq!(
+            truncated_backport_hash(
+                "Upstream-Status: Backport [https://git.kernel.org/x/commit/?id=0123456789abcdef0123]"
+            ),
+            Some(20)
+        );
+        assert_eq!(
+            truncated_backport_hash(
+                "Upstream-Status: Submitted [https://x/commit/0123456789abcdef0]"
+            ),
+            None
+        );
     }
 
     #[test]
