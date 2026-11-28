@@ -108,32 +108,29 @@ python3-cython failure to a python3-subunit upgrade); the tie now
 compares the recipe. The other 6 are compile and packaging failures that
 only a build shows.
 
-## 1. A focused pass
+## 1. One question per class
 
-Layer 3 stays as it is: the code review, without the review rules. After
-it, one more request for the same patch, only when the patch touches
-recipe metadata:
+Layer 3 asks for the five classes of §0.1 in one request, and the local
+finder answers most logic patches with an empty list (§0.1). sashiko
+asks one stage per concern, each with only its own guide. With
+`questions = true` in `[review]`, layer 3 asks once per class instead:
 
-| Pass | Runs when the patch changes | Request carries |
-|---|---|---|
-| Recipe metadata | a `.bb`, `.bbappend`, `.inc` or `.bbclass` | the patch, the touched files, the packaging, licensing and dependency rules its lines select |
+- Each request is the one layer 3 sends now, ending with the class to
+  look for: "In this answer, report only this: <class>". With the
+  question at the end, every request starts the same, so a local server
+  reuses its prompt cache and a question costs about an answer, not a
+  prompt.
+- Classes 1 to 4. Class 5 needs upstream (§7) and is asked once that
+  is built.
+- The questions replace `samples` for layer 3: four different questions
+  instead of three times the same one. Their findings are merged as
+  samples are, and go through the check pass.
+- Cost: four requests a patch. Hosted at GLM-5.3's prices about $0.08
+  a patch; on a local GPU, only time, about four answers.
 
-- The pass asks only its own question (do the recipe's licenses,
-  packages and dependencies agree with what it builds and installs), in
-  the layer 3 schema, with the same validation.
-- A patch-header pass was planned as well; by §0 it would look mostly for
-  form, so it is dropped.
-- Its findings join layer 3's and go through the check pass, which already
-  carries the rules.
-- No tools and no tool loop: the request is built once, under the same
-  context budget as layer 3 (`fit`).
-- With `samples`, the pass is sampled as layer 3 is.
-- Configuration: `passes = ["recipe-metadata"]` in `[review]`; unset,
-  none.
-
-Cost: one more call per recipe patch, of about layer 3's size. Hosted at
-GLM-5.3's prices, about $0.02 more a patch with one sample; on a local
-GPU, only time.
+Measured on the 8 logic patches of §0.1, gpt-oss-20b on the workstation,
+against `samples = 3`, and with `reasoning_effort = "high"` against
+`"medium"`, every finding read by hand.
 
 ### 1.1 A hybrid check pass
 
@@ -143,6 +140,20 @@ where GLM-5.3's let one or two. `[review.check]` gives the check pass
 its own endpoint and model: the local model reviews for nothing, and
 only the findings it reports go to a hosted model to be judged. On a
 laptop this also allows one sample for the review instead of three.
+
+### 1.2 A claim that something is missing needs a tool's word
+
+Most false findings the local judge let through on the logic patches
+say that something does not exist or is not defined: python3-atomicwrites
+"lives in meta-python" (it is in OE-Core), `deploydir` "is never
+defined" (it is, in the context). One `grep` refutes each, and the judge
+has the tool but did not call it. The check pass confirms such a claim
+only with a quote from a tool's output, not from the request: the
+finding is then asked again, as a misquote is, and refuted if
+the second answer has no such quote either. Which claims count is the
+finding's own words ("not defined", "does not exist", "missing",
+"lives in"), so the rule is a fixed list, measured on the judge set
+(§6) for what it refutes that is true.
 
 ## 2. Checks learned from model findings
 
@@ -176,10 +187,10 @@ v1 for live verification (`PHASE3.md` §11). Left for after §1 and §2.
 
 Everything in phase 4 works through the plugin as well. The `bodnuti`
 skill runs bodnuti's checks in the released container image, so §2 comes
-with the next release. The rule of §0 and the pass of §1 go
-into the `yocto-review-rules` skill: it tells Claude to leave form to
-the checks and which files to read for a recipe change, as it does now
-by topic, so the rules are one place for both.
+with the next release. The rule of §0 and the classes of §0.1 are in
+the `yocto-review-rules` skill: it tells Claude to leave form to the
+checks and which files to read for a recipe change, as it does now by
+topic, so the rules are one place for both.
 
 Claude Code keeps what it sent the model in each session's transcript,
 so the replay's 105 Claude sessions show where the plugin falls short:
@@ -217,10 +228,15 @@ change with the rest.
 The same protocol as the clean retest (`RETEST-SETUP.md` in the
 presentation repository): one bodnuti version for every setup, three
 samples, every finding read by hand. On the fresh set of 27 November,
-from which no rule or pass was derived, phase 3 against phase 3 with §0 and
-the pass, for gpt-oss-20b on the 16 GB GPU and for GLM-5.3. Each is
+from which no rule or question was derived, phase 3 against phase 3
+with §0 and §1, for gpt-oss-20b on the 16 GB GPU and for GLM-5.3. Each is
 kept if it finds defects the code review misses without adding false
 findings the check pass lets through.
+
+The check pass is measured on its own with `check --review-findings`:
+the findings of the replay that were shown and read by hand (4 true,
+10 false) are judged again under each setting, such as with and
+without the review rules, so a rule that misleads the judge shows.
 
 ## 7. Upstream for a backport
 
@@ -268,18 +284,17 @@ a month of the lists, counting fetch failures and time per patch.
 
 ## 8. Questions
 
-1. Is one pass the right cut, or should commit hygiene (message against
-   diff) be a second?
+1. Are classes 1 to 4 the right questions, or should the message
+   against the diff (class 1) be split from the rest?
 2. Should the check of §2 go to patchtest upstream as well?
-3. Does a hosted model still need three samples, or is one enough once
-   the pass is in? Measure before choosing the watcher's setting.
-4. Can a pass run on a smaller model than layer 3? A pass asks a narrower
-   question over a shorter request (the patch and its rules, no classes
-   or docs), so it may be enough, and it would make a laptop's integrated
-   GPU keep up: gpt-oss-20b ran about seven times slower there than on
-   the 16 GB card. Speed follows the parameters active per token, so
+3. Does a hosted model still need three samples, or is one enough with
+   the questions of §1? Measure before choosing the watcher's setting.
+4. Can a question run on a smaller model than layer 3? It asks a
+   narrower question, so it may be enough, and it would make a laptop's
+   integrated GPU keep up: gpt-oss-20b ran about seven times slower
+   there than on the 16 GB card. Speed follows the parameters active per token, so
    gpt-oss-20b (3.6B active) is already among the fast ones. This needs
-   a model per pass in `[review]`; measure it against one model for
+   a model per question in `[review]`; measure it against one model for
    everything.
 5. Which status does a backport of a commit in no release take? The
    libgpiod maintainer asked for `Accepted` in 2026, but the recipe
