@@ -52,8 +52,10 @@ How to use them:
   native or nativesdk build, another machine); a combination of
   features or PACKAGECONFIG left out; code in a carried patch or a test
   that cannot work (a name used but not imported); a backport or CVE
-  fix that differs from the upstream commit (fetch that commit to
-  compare, and say so if you cannot). What a fixed
+  fix that differs from the upstream commit (fetch the commit as a
+  patch, `<commit URL>.patch` on GitHub or GitLab, `/patch/?id=<hash>`
+  on cgit, compare its hunks with the carried ones, and say so if you
+  cannot). What a fixed
   rule could find by reading the patch (a header's form, a missing tag,
   whether a name is listed in a variable) is for the checks: run the
   `bodnuti` skill for it, and do not report it again from these rules.
