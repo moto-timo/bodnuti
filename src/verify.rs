@@ -184,6 +184,19 @@ fn check(
             .collect();
         lines_in(quote, texts.into_iter())
     };
+    // A claim that something is not in the tree is shown only on the word
+    // of a tool (designs/PHASE4.md §1.2): a grep's "no hits", a show's
+    // "no such file".
+    let from_tool = |msgs: &Value, quote: &str| -> bool {
+        let texts = msgs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "tool")
+            .filter_map(|m| m["content"].as_str());
+        lines_in(quote, texts)
+    };
+    let absent = tools.is_some() && claims_absence(&f.finding.message);
     if let Some(list) = msgs.as_array_mut() {
         list.push(json!({"role": "user", "content": note}));
     }
@@ -228,10 +241,43 @@ fn check(
             }
             v.verdict = "refuted".into();
             v.reason = format!("confirmed without a quote from the request: {}", v.reason);
+        } else if v.verdict == "confirmed" && absent && !from_tool(&msgs, &v.quote) {
+            if !requoted && turn <= TURNS {
+                requoted = true;
+                let list = msgs.as_array_mut().expect("messages are a list");
+                list.push(json!({"role": "assistant", "content": reply.content}));
+                list.push(json!({"role": "user", "content":
+                    "The finding says something is not there. Confirm it only with a \
+                     line of a tool's output that shows it, such as grep's \"no hits\"; \
+                     call the tool if you have not. Otherwise answer refuted. JSON only, \
+                     as before."}));
+                continue;
+            }
+            v.verdict = "refuted".into();
+            v.reason = format!("an absence confirmed without a tool: {}", v.reason);
         }
         return Ok((v, prompt, completion));
     }
     Err(CallError::Failed("no verdict within the tool turns".into()))
+}
+
+/// Whether a finding says that something is not in the tree, which a
+/// tool can settle. A name not imported in a carried patch is not among
+/// them: the tools see the layer, not the upstream source.
+fn claims_absence(message: &str) -> bool {
+    let m = message.to_lowercase();
+    [
+        "not defined",
+        "never defined",
+        "undefined",
+        "does not exist",
+        "doesn't exist",
+        "non-existent",
+        "nonexistent",
+        "lives in",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
 }
 
 #[cfg(test)]
@@ -254,6 +300,19 @@ mod tests {
         let quote = "from PIL import FontFile\n+    font.glyph[0] = Image.new(\"L\", (0, 0))";
         assert!(lines_in(quote, [request].into_iter()));
         assert!(!lines_in("import io", [request].into_iter()));
+    }
+
+    #[test]
+    fn claims_of_absence_are_told_apart() {
+        assert!(claims_absence(
+            "deploydir variable is referenced but never defined"
+        ));
+        assert!(claims_absence(
+            "that recipe lives in meta-python, not OE-Core"
+        ));
+        assert!(!claims_absence(
+            "the test uses io.BytesIO but the module io is not imported"
+        ));
     }
 
     #[test]
