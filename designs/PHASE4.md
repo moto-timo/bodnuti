@@ -302,11 +302,13 @@ the check pass sends the same context again for every finding and
 turn. A smaller request is faster locally and cheaper hosted, and
 leaves a reasoning model more of its context.
 
-- Files as windows: the lines around each hunk, out to the enclosing
-  function or task, instead of the whole file up to 12 KiB. The patch
-  already carries three lines of context.
+- Files as windows (built): a file over 12 KiB goes as 60 lines on each
+  side of each hunk, with the line numbers left out marked, instead of
+  its first 12 KiB. For kernel.bbclass, changed at line 860, the first
+  12 KiB held none of the change, and gpt-oss reported `deploydir` as
+  never defined in a function it could not see.
 - No `git grep` for a local variable of a Python function or for
-  BitBake's own names: of the six searches here, `inherits` and
+  BitBake's own names (built): of the six searches here, `inherits` and
   `build_objset` are locals of the function the patch changes and
   `__anonymous` is every recipe's anonymous function, 18 KB together.
   The other three find the helpers the patch calls, which a call with
@@ -314,8 +316,9 @@ leaves a reasoning model more of its context.
 - The severity guide goes to the check pass only: layer 3 needs the
   scale's words, which the schema gives.
 
-Measured on the 8 logic patches and the 13 patches of the clean
-retest: no defect found today may be lost, and the time per patch and
+Together the two shrink the requests of 7 logic patches from 344 to
+282 KB, the kernel SPDX patch's from 73 to 43 KB. Measured on the 8
+logic patches and the 13 patches of the clean retest: no defect found today may be lost, and the time per patch and
 the tokens are reported next to it. The Claude plugin is unaffected:
 Claude reads what it needs.
 
