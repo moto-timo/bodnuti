@@ -46,19 +46,19 @@ How to use them:
 - They are not the whole list. Still review the change itself: a broken
   hunk, a wrong path, code that cannot work is a finding even when no
   rule names it, if you can show it from the patch.
-- Spend the review on what needs the code understood. Look for these
-  five, in this order: the commit message promises what the diff does
-  not do; the change breaks something that uses it (a bbappend, a
-  native or nativesdk build, another machine); a combination of
-  features or PACKAGECONFIG left out; code in a carried patch or a test
-  that cannot work (a name used but not imported); a backport or CVE
-  fix that differs from the upstream commit (fetch the commit as a
-  patch, `<commit URL>.patch` on GitHub or GitLab, `/patch/?id=<hash>`
-  on cgit, compare its hunks with the carried ones, and say so if you
-  cannot). What a fixed
-  rule could find by reading the patch (a header's form, a missing tag,
-  whether a name is listed in a variable) is for the checks: run the
-  `bodnuti` skill for it, and do not report it again from these rules.
+- Spend the review on what needs the code understood: the five kinds
+  of defect in `classes.md`, in that order. bodnuti asks its model for
+  the same five. For the fifth, fetch the upstream commit as a patch
+  (`<commit URL>.patch` on GitHub or GitLab, `/patch/?id=<hash>` on
+  cgit), compare its hunks with the carried ones, and say so if you
+  cannot.
+- Before reporting that something is not defined, does not exist or
+  lives elsewhere, search the layer for it; with the mail only, say
+  that you could not check rather than report it.
+- What a fixed rule could find by reading the patch (a header's form, a
+  missing tag, whether a name is listed in a variable) is for the
+  checks: run the `bodnuti` skill for it, and do not report it again
+  from these rules.
 - Some rules say "as of <year>": check the branch. Stable branches keep
   older policy.
 
