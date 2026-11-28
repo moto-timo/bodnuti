@@ -225,6 +225,63 @@ fn cap(text: &str, limit: usize) -> String {
     format!("{}{CUT}", &text[..end])
 }
 
+/// Lines kept on each side of a hunk when a file is too big to send whole.
+const WINDOW: usize = 60;
+
+/// A touched file over FILE_CAP as the lines around the patch's hunks
+/// (its new side), the rest marked with the lines left out, so line
+/// numbers can still be counted; a smaller file whole. Cutting at
+/// FILE_CAP kept the head of the file, often far from the change.
+fn windows(diff: &str, path: &str, text: &str) -> String {
+    if text.len() <= FILE_CAP {
+        return text.to_string();
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut ours = false;
+    for line in diff.lines() {
+        if let Some(p) = line.strip_prefix("+++ b/") {
+            ours = p.trim_end() == path;
+        } else if let (true, Some(h)) = (ours, line.strip_prefix("@@ ")) {
+            // @@ -a,b +c,d @@
+            let new = h.split(' ').find_map(|w| w.strip_prefix('+'));
+            if let Some(new) = new {
+                let mut it = new.split(',');
+                let start: usize = it.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let len: usize = it.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                ranges.push((start.saturating_sub(WINDOW).max(1), start + len + WINDOW));
+            }
+        }
+    }
+    if ranges.is_empty() {
+        return cap(text, FILE_CAP);
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = String::new();
+    let mut next = 1;
+    for (a, b) in ranges {
+        let b = b.min(lines.len());
+        if b < next {
+            continue;
+        }
+        let a = a.max(next);
+        if a > next {
+            out.push_str(&format!("[... lines {next}-{} left out ...]\n", a - 1));
+        }
+        for l in &lines[a - 1..b] {
+            out.push_str(l);
+            out.push('\n');
+        }
+        next = b + 1;
+    }
+    if next <= lines.len() {
+        out.push_str(&format!(
+            "[... lines {next}-{} left out ...]\n",
+            lines.len()
+        ));
+    }
+    out
+}
+
 /// `path` normalized inside the tree, or None if it is absolute, empty or
 /// climbs out of it.
 pub(crate) fn inside(path: &str) -> Option<String> {
@@ -327,7 +384,7 @@ pub fn gather(tree: &Path, index: u32, commit: &str) -> Result<PatchContext> {
     const META: [&str; 6] = [".bb", ".bbappend", ".inc", ".bbclass", ".conf", ".py"];
     for (path, text) in &texts {
         if META.iter().any(|e| path.ends_with(e)) {
-            ctx.add("file", path, text);
+            ctx.add("file", path, &windows(&ctx.diff, path, text));
         }
     }
 
@@ -842,6 +899,23 @@ mod tests {
                 .any(|n| n.starts_with("patched") || n == "PATCHED_VAR")
         );
         assert!(item(&ctx, "file", "meta/recipes-foo/foo/files/fix.patch").is_none());
+    }
+
+    #[test]
+    fn a_big_file_is_sent_as_the_lines_around_its_hunks() {
+        let text: String = (1..=2000)
+            .map(|i| format!("line {i} of the file\n"))
+            .collect();
+        let diff = "+++ b/x.bbclass\n@@ -1000,2 +1000,3 @@\n";
+        let w = windows(diff, "x.bbclass", &text);
+        assert!(
+            w.starts_with("[... lines 1-939 left out ...]\nline 940 of"),
+            "{}",
+            &w[..80]
+        );
+        assert!(w.contains("line 1000 of") && w.contains("line 1063 of"));
+        assert!(w.ends_with("[... lines 1064-2000 left out ...]\n"));
+        assert_eq!(windows(diff, "x.bbclass", "small\n"), "small\n");
     }
 
     #[test]
