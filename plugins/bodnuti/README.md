@@ -19,8 +19,9 @@ the documentation checks, and reports only what the series adds.
 - `yocto-review-rules`: the rules OpenEmbedded maintainers apply in review,
   condensed from their inline comments on the lists, one file per topic in
   `skills/yocto-review-rules/rules/`. Claude reads the files for what a
-  change touches when it reviews or writes a recipe, class or patch file.
-  bodnuti's model review builds in the same files. No container needed.
+  change touches when it reviews or writes a recipe, class or patch file,
+  and looks for the five kinds of defect in `classes.md`. bodnuti's
+  model review builds in the same files. No container needed.
 
 ## Requirements
 
