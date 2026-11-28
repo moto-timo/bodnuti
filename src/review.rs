@@ -2067,6 +2067,64 @@ mod tests {
     }
 
     #[test]
+    fn an_absence_is_confirmed_only_by_a_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.path().join("a.bb"), "A = \"1\"\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "x"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let verdict = |quote: &str| {
+            ok(&json!({"verdict": "confirmed", "quote": quote, "reason": "r"}).to_string())
+        };
+        let call = json!({
+            "choices": [{"message": {"content": null, "tool_calls": [{"id": "c1",
+                "type": "function", "function": {"name": "grep",
+                "arguments": "{\"pattern\": \"foo\"}"}}]}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        });
+        let (url, seen) = stub(vec![
+            verdict("+DEPENDS += \"x\""),
+            (200, call.to_string()),
+            verdict("no hits"),
+            verdict("+DEPENDS += \"x\""),
+            verdict("+DEPENDS += \"x\""),
+        ]);
+        let mut r = Review::not_reviewed(2, "m", "");
+        for line in [1, 9] {
+            let mut f = layer1().remove(0);
+            f.line = Some(line);
+            f.message = "foo is never defined".into();
+            r.findings.push(ModelFinding {
+                finding: f,
+                category: "other".into(),
+                confidence: "high".into(),
+                evidence: String::new(),
+            });
+        }
+        let tools = crate::escalate::Tools {
+            repo: dir.path(),
+            commit: &head,
+        };
+        let r = crate::verify::run(&client(&url), &ctx(), &[], None, Some(&tools), r).unwrap();
+        assert_eq!(r.findings.len(), 1, "{:?}", r.dropped);
+        assert_eq!(r.findings[0].finding.line, Some(1));
+        assert!(r.dropped[0].contains("an absence confirmed without a tool"));
+        assert!(seen.lock().unwrap()[1].contains("not there"));
+    }
+
+    #[test]
     fn drops_a_second_finding_on_the_same_lines() {
         let content = answer(vec![
             finding("meta/classes-recipe/x.bbclass", Some(1)),
