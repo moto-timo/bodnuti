@@ -92,6 +92,10 @@ pub struct ReviewConfig {
     /// servers do even at 0. Unset: once.
     #[serde(default = "default_samples")]
     pub samples: u32,
+    /// Layer 3 asks once per class of defect (QUESTIONS) instead of
+    /// `samples` times the same (designs/PHASE4.md §1).
+    #[serde(default)]
+    pub questions: bool,
     /// Model findings rated below this are dropped (§5.3). The default,
     /// medium: with the evidence rule, high cost defects (docs/STATUS.md).
     #[serde(default = "default_min_confidence")]
@@ -132,6 +136,7 @@ impl ReviewConfig {
             retry_effort: None,
             temperature: None,
             samples: default_samples(),
+            questions: false,
             min_confidence: default_min_confidence(),
             max_tokens: default_max_tokens(),
         }
@@ -452,6 +457,8 @@ pub struct Client {
     pub(crate) context_tokens: u32,
     /// How many times to ask (ReviewConfig::samples).
     pub(crate) samples: u32,
+    /// Ask layer 3 once per class (ReviewConfig::questions).
+    pub(crate) questions: bool,
     /// Seconds to wait after each HTTP 429 before asking again.
     rate_waits: Vec<u64>,
     temperature: Option<f32>,
@@ -493,6 +500,7 @@ impl Client {
         client.max_tokens = config.max_tokens;
         client.context_tokens = config.context_tokens;
         client.samples = config.samples.max(1);
+        client.questions = config.questions;
         client.temperature = config.temperature;
         Ok(client)
     }
@@ -522,6 +530,7 @@ impl Client {
             format: Cell::new(Format::JsonSchema),
             no_reasoning: Cell::new(false),
             samples: 1,
+            questions: false,
             temperature: None,
             rate_waits: vec![5, 20, 60],
             retry_effort: "none".into(),
@@ -1285,8 +1294,22 @@ pub(crate) fn fit(
     Some(ctx)
 }
 
-/// Layer 3's review of one patch: asked `samples` times, the findings of
-/// every answer merged, a repeat of a kept finding left out.
+/// The classes of SYSTEM_CORE asked one at a time with `questions`.
+/// The fifth, a backport untrue to upstream, needs upstream
+/// (designs/PHASE4.md §7).
+const QUESTIONS: [&str; 4] = [
+    "1. The commit message promises what the diff does not do.",
+    "2. The change breaks something that uses it: a bbappend or append of the \
+     function, a native or nativesdk build, another machine or recipe.",
+    "3. A combination left out: a feature, PACKAGECONFIG or DISTRO_FEATURES \
+     case that now fails to build or behaves differently.",
+    "4. Code in a carried patch or a test that cannot work: a name used but \
+     not imported, a call with the wrong arguments.",
+];
+
+/// Layer 3's review of one patch: asked `samples` times, or once per
+/// class with `questions`, the findings of every answer merged, a repeat
+/// of a kept finding left out.
 pub fn review(
     client: &Client,
     ctx: &PatchContext,
@@ -1294,8 +1317,13 @@ pub fn review(
     guides_dir: Option<&Path>,
 ) -> Result<Review, CallError> {
     let mut merged: Option<Review> = None;
-    for _ in 0..client.samples {
-        let r = review_once(client, ctx, layer1, guides_dir)?;
+    let asks: Vec<Option<&str>> = if client.questions {
+        QUESTIONS.iter().copied().map(Some).collect()
+    } else {
+        vec![None; client.samples as usize]
+    };
+    for question in asks {
+        let r = review_once(client, ctx, layer1, guides_dir, question)?;
         merged = Some(match merged {
             None => r,
             Some(m) if m.outcome != Outcome::Reviewed => r,
@@ -1345,6 +1373,7 @@ fn review_once(
     ctx: &PatchContext,
     layer1: &[Finding],
     guides_dir: Option<&Path>,
+    question: Option<&str>,
 ) -> Result<Review, CallError> {
     let Some(ctx) = fit(client, ctx, layer1, guides_dir, false) else {
         return Ok(Review::without_answer(
@@ -1359,7 +1388,18 @@ fn review_once(
         ));
     };
     let ctx = &ctx;
-    let messages = messages(ctx, layer1, guides_dir, false);
+    let mut messages = messages(ctx, layer1, guides_dir, false);
+    // At the end, so every question's request starts the same and a
+    // local server reuses its prompt cache.
+    if let Some(q) = question {
+        let user = &mut messages[1]["content"];
+        *user = format!(
+            "{}\n\nIn this answer, report only this kind of defect, and an empty \
+             list if the patch has none:\n{q}",
+            user.as_str().unwrap_or_default()
+        )
+        .into();
+    }
     let size = messages.to_string().len();
     let mut last = String::new();
     for attempt in 0..2 {
@@ -2168,6 +2208,33 @@ mod tests {
         // No room even for the patch: not reviewed rather than cut.
         c.context_tokens = 1_500 + HEADROOM_TOKENS as u32;
         assert!(fit(&c, &big, &[], None, false).is_none());
+    }
+
+    #[test]
+    fn questions_ask_once_per_class_at_the_end_of_the_request() {
+        let core = SYSTEM_CORE.split_whitespace().collect::<Vec<_>>().join(" ");
+        for q in QUESTIONS {
+            assert!(core.contains(q), "{q}");
+        }
+        let foo = "meta/recipes-foo/foo/foo_1.0.bb";
+        let (url, seen) = stub(vec![
+            ok(&answer(vec![finding(foo, Some(1))])),
+            ok(&answer(vec![])),
+            ok(&answer(vec![finding(foo, Some(10))])),
+            ok(&answer(vec![])),
+        ]);
+        let mut c = client(&url);
+        c.samples = 3;
+        c.questions = true;
+        let r = review(&c, &ctx(), &[], None).unwrap();
+        assert_eq!(r.findings.len(), 2);
+        let sent = seen.lock().unwrap();
+        assert_eq!(sent.len(), 4, "one request per class, not samples");
+        for (body, q) in sent.iter().zip(QUESTIONS) {
+            let body: Value = serde_json::from_str(body).unwrap();
+            let user = body["messages"][1]["content"].as_str().unwrap();
+            assert!(user.ends_with(q), "{user}");
+        }
     }
 
     #[test]
