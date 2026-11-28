@@ -533,7 +533,8 @@ fn calls(line: &str) -> Vec<&str> {
 /// Names the diff adds or changes, most specific first: functions, then
 /// variables, then calls. Lines of added patch files are not code.
 fn changed_names(diff: &str) -> Vec<String> {
-    const SKIP: [&str; 24] = [
+    const SKIP: [&str; 25] = [
+        "__anonymous",
         "python",
         "self",
         "print",
@@ -574,7 +575,11 @@ fn changed_names(diff: &str) -> Vec<String> {
             continue;
         };
         defs.extend(defined(body));
-        vars.extend(assigned(body));
+        // An indented assignment is a local of a Python or shell
+        // function: searching the tree for it finds unrelated code.
+        if !body.starts_with([' ', '\t']) {
+            vars.extend(assigned(body));
+        }
         called.extend(calls(line));
     }
     let mut seen: Vec<String> = Vec::new();
@@ -837,6 +842,14 @@ mod tests {
                 .any(|n| n.starts_with("patched") || n == "PATCHED_VAR")
         );
         assert!(item(&ctx, "file", "meta/recipes-foo/foo/files/fix.patch").is_none());
+    }
+
+    #[test]
+    fn locals_and_anonymous_functions_are_not_searched() {
+        let diff = "diff --git a/x.bbclass b/x.bbclass\n--- a/x.bbclass\n+++ b/x.bbclass\n\
+                    @@ -1 +1,5 @@\n+python __anonymous() {\n+    inherits = d.getVar(\"INHERIT\")\n\
+                    +}\n+KERNEL_SPDX = \"1\"\n";
+        assert_eq!(changed_names(diff), ["KERNEL_SPDX"]);
     }
 
     #[test]
