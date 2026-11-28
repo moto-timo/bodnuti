@@ -10,7 +10,8 @@
 //!
 //! One more reads the patch files a series carries: a Backport URL whose
 //! commit hash was cut off, which model review found on curl's
-//! CVE-2026-87865 backport and a fixed rule finds every time.
+//! CVE-2026-87865 backport and a fixed rule finds every time, and a CVE:
+//! tag that names none of the CVEs its file is named for.
 
 use crate::finding::{Finding, Severity, Tool};
 use crate::series::{Patch, Series};
@@ -146,13 +147,58 @@ fn truncated_backport_hash(text: &str) -> Option<usize> {
         })
 }
 
+/// The CVE IDs in `text`, as `CVE-2026-35093`.
+fn cve_ids(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("CVE-") {
+        let rest = &text[at + 4..];
+        let year = rest.chars().take_while(char::is_ascii_digit).count();
+        let num = rest
+            .get(year + 1..)
+            .map_or(0, |r| r.chars().take_while(char::is_ascii_digit).count());
+        if year == 4 && rest[year..].starts_with('-') && num >= 4 {
+            out.push(&text[at..at + 4 + year + 1 + num]);
+        }
+    }
+    out
+}
+
+/// A carried patch named for a CVE whose `CVE:` tags name none of the
+/// CVEs in its name: a copy and paste slip, which makes cve-check count
+/// the wrong CVE as fixed (libinput's CVE-2026-35093.patch tagged
+/// CVE-2025-35093, popt's CVE-2026-18739.patch tagged CVE-2026-18743).
+fn cve_tag_mismatch(file: &str, tags: &[&str]) -> Option<String> {
+    let named = cve_ids(file.rsplit('/').next().unwrap_or(file));
+    let tagged: Vec<&str> = tags.iter().flat_map(|t| cve_ids(t)).collect();
+    (!named.is_empty() && !tagged.is_empty() && !named.iter().any(|n| tagged.contains(n))).then(
+        || {
+            format!(
+                "the file is named for {}, but its CVE: tag names {}",
+                named.join(", "),
+                tagged.join(", ")
+            )
+        },
+    )
+}
+
 /// Findings for one patch, for a series that targets `release`.
 fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
     let text = String::from_utf8_lossy(&patch.decoded()).into_owned();
     let lines = changed_lines(&text);
     let mut findings = Vec::new();
 
+    // Each added patch file's CVE: tags, with the line of the first.
+    let mut tags: Vec<(&str, u32, Vec<&str>)> = Vec::new();
     for line in &lines {
+        if line.change == Change::Added
+            && (line.file.ends_with(".patch") || line.file.ends_with(".diff"))
+            && line.text.starts_with("CVE:")
+        {
+            match tags.iter_mut().find(|(f, _, _)| *f == line.file) {
+                Some((_, _, t)) => t.push(line.text),
+                None => tags.push((line.file, line.number, vec![line.text])),
+            }
+        }
         if line.change == Change::Added
             && (line.file.ends_with(".patch") || line.file.ends_with(".diff"))
             && let Some(hex) = truncated_backport_hash(line.text)
@@ -250,6 +296,19 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
             message: "LIC_FILES_CHKSUM changed without a \"License-Update:\" line in the commit message saying why".into(),
         });
     }
+    for (file, number, t) in tags {
+        if let Some(message) = cve_tag_mismatch(file, &t) {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.cve-tag".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(file.to_string()),
+                line: Some(number),
+                message,
+            });
+        }
+    }
     findings
 }
 
@@ -283,6 +342,32 @@ mod tests {
             .iter()
             .map(|f| (f.check.as_str(), f.file.as_deref(), f.line))
             .collect()
+    }
+
+    #[test]
+    fn a_cve_tag_that_names_another_cve_is_reported() {
+        // libinput, merged 2026; popt; a patch for two CVEs named for one.
+        assert!(cve_tag_mismatch("a/CVE-2026-35093.patch", &["CVE: CVE-2025-35093"]).is_some());
+        assert!(cve_tag_mismatch("a/CVE-2026-18739.patch", &["CVE: CVE-2026-18743"]).is_some());
+        assert!(
+            cve_tag_mismatch("a/CVE-2026-1.patch", &["CVE: CVE-2026-1"]).is_none(),
+            "not an ID"
+        );
+        assert_eq!(
+            cve_tag_mismatch(
+                "a/CVE-2024-1234-0001.patch",
+                &["CVE: CVE-2024-1234 CVE-2024-1235"]
+            ),
+            None
+        );
+        assert_eq!(
+            cve_tag_mismatch("a/fix-overflow.patch", &["CVE: CVE-2024-1234"]),
+            None
+        );
+        assert_eq!(
+            cve_ids("CVE: CVE-2024-1234, CVE-2024-56789"),
+            ["CVE-2024-1234", "CVE-2024-56789"]
+        );
     }
 
     #[test]
