@@ -181,6 +181,25 @@ into the `yocto-review-rules` skill: it tells Claude to leave form to
 the checks and which files to read for a recipe change, as it does now
 by topic, so the rules are one place for both.
 
+Claude Code keeps what it sent the model in each session's transcript,
+so the replay's 105 Claude sessions show where the plugin falls short:
+
+- Claude reaches for a shell to read upstream: 50 of its tool calls were
+  shell commands the replay did not allow, among them curl for the
+  upstream commit of a backport. With curl allowed and the skill naming
+  the commit's `.patch` URL, Claude fetched the commit in 2 of 3 runs on
+  libjitterentropy, and one run found the maintainer's point (the
+  carried patch is not the commit it claims); without the URL named, in
+  none.
+- Fetching the commit is not enough for class 5. On libgpiod Claude
+  fetched it in 3 of 3 runs, found the hunks identical and reported
+  nothing; the maintainer's point was that the commit is in no release
+  yet. A tool for class 5 has to tell which releases contain a commit
+  as well as its diff.
+- A benchmark must not run with the user's own setup: every session
+  carried about 48,000 characters of the user's MCP server instructions.
+  `--strict-mcp-config` drops them.
+
 ## 5. Repeats across samples
 
 With three samples, gpt-oss-20b showed five findings for the two
