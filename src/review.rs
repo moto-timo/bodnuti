@@ -1075,8 +1075,17 @@ fn validate(
                 None => {
                     let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
                     let same: Vec<&&str> = known.keys().filter(|k| name(k) == name(path)).collect();
-                    match same.as_slice() {
-                        [only] => only,
+                    let carriers: Vec<&String> = inner
+                        .iter()
+                        .filter(|(file, _)| name(file) == name(path))
+                        .map(|(_, patch)| patch)
+                        .collect();
+                    match (same.as_slice(), carriers.as_slice()) {
+                        ([only], _) => only,
+                        ([], [patch]) => {
+                            line = None;
+                            patch.as_str()
+                        }
                         _ => path,
                     }
                 }
@@ -1839,7 +1848,9 @@ mod tests {
         let (url, seen) = stub(vec![
             verdict("confirmed", "+DEPENDS += \"x\""),
             verdict("confirmed", "a line nobody sent"),
+            verdict("confirmed", "still nobody sent it"),
             verdict("refuted", "inherit pkgconfig"),
+            verdict("confirmed", &own),
             verdict("confirmed", &own),
         ]);
         let mut r = Review::not_reviewed(2, "m", "");
@@ -1864,6 +1875,11 @@ mod tests {
         );
         let sent = seen.lock().unwrap();
         assert!(sent[0].contains("Check pass.") && sent[0].contains("\"verdict\""));
+        assert!(
+            sent[2].contains("Copy the line exactly"),
+            "a misquote is asked again"
+        );
+        assert_eq!(sent.len(), 6);
     }
 
     #[test]
@@ -2056,6 +2072,25 @@ mod tests {
             kept[0].finding.file.as_deref(),
             Some("meta/recipes-foo/foo/foo_1.0.bb")
         );
+    }
+
+    #[test]
+    fn a_garbled_path_inside_a_carried_patch_names_the_patch() {
+        let mut c = ctx();
+        c.diff += "+++ b/meta/recipes-foo/foo/fix.patch\n\
+                   ++++ b/Tests/test_fontfile.py\n";
+        let answer = answer(vec![finding(
+            "meta/recipes-foo/foo/Test/test_fontfile.py",
+            Some(9),
+        )]);
+        let a: Answer = serde_json::from_str(&answer).unwrap();
+        let (kept, _, dropped) = validate(a, 2, &c, &[], Confidence::Low);
+        assert_eq!(kept.len(), 1, "{dropped:?}");
+        assert_eq!(
+            kept[0].finding.file.as_deref(),
+            Some("meta/recipes-foo/foo/fix.patch")
+        );
+        assert_eq!(kept[0].finding.line, None);
     }
 
     #[test]
