@@ -50,6 +50,47 @@ openssh's hunks without context).
   `rules-patch-headers.md`) leave the check pass, rule by rule, each
   becoming a check or nothing.
 
+### 0.1 What only a model can see
+
+A replay of 25 patches from 2026 against the 32 inline comments their
+authors acted on in v2 (`train_data.py`'s rule) sorted the comments into
+13 about form, 8 about logic and 11 of judgment or style ("split the
+recipe", "use makefile-getvar", "pushd instead of cd /"). The checks
+matched 4 of the 13 on form exactly and 2 more on the same line. The
+other 7 are checks still to write (`tag=` on a git `SRC_URI`, `${PN}`
+in its own ptest `RDEPENDS`, a dependency an inherited class adds, a
+Pending status without a reason, an unneeded `PV`, which the model
+found once). The model, gpt-oss-20b finding and GLM-5.3 checking, found
+none of the 8 on logic. Judgment is nobody's target.
+
+The model's target is the logic, in five classes, each needing the
+intent of the code understood rather than its text matched:
+
+| Class | Example | Why no rule finds it |
+|---|---|---|
+| 1. The message does not match the diff | the message promises a fallback to a full coldplug, the code ignores the status that would trigger it (initramfs-framework) | intent in prose against behaviour in code |
+| 2. The effect on others | a `return` in a function that bbappends extend (kernel.bbclass); a flag that also reaches native and nativesdk builds (clang); files moved away from other machines (linux-firmware) | needs the users of the change |
+| 3. A combination left out | vulkan without x11 or wayland fails to build (gstreamer1.0-plugins-bad); a dependency detected rather than set by an option, so not reproducible (orc) | needs the feature combinations played through |
+| 4. Code in a carried patch or test | test modules that use `io`, `Image` and `BytesIO` without importing them (python3-pillow) | the upstream project's language, not BitBake |
+| 5. A backport or CVE fix untrue to upstream | a comment that is not in the upstream commit (libjitterentropy); Backport for a commit in no release (libgpiod) | needs upstream, which the request does not carry |
+
+Two limits:
+
+- Some of what a model finds today a deeper check could find: a
+  `LICENSE` or `FILES` for a package not in `PACKAGES` (linux-firmware
+  awinic) is a rule once the recipe is parsed, and an undefined name in
+  a carried Python patch is pyflakes on the patched upstream source when
+  that source is at hand. By §0 these become checks.
+- Class 5 needs a tool that fetches the upstream commit. Until there is
+  one it is not the model's target.
+
+Measured per class, not as one number: the maintainers' comments of
+2016 to 2025 sorted into the classes give the examples for the prompt
+and the check pass, and a set to tune on; the 8 logic comments of 2026
+and the AutoBuilder failures tied to a series by a recipe it changes
+(§5.7 of `PHASE2.md`), where the failure shows in the patch rather than
+only in a build, stay unseen for the test.
+
 ## 1. A focused pass
 
 Layer 3 stays as it is: the code review, without the review rules. After
