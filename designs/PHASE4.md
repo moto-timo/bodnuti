@@ -282,7 +282,44 @@ which tags contain it.
 Measured on the replay's two class 5 cases, then on every backport of
 a month of the lists, counting fetch failures and time per patch.
 
-## 8. Questions
+## 8. Smaller requests
+
+A request is mostly context, not patch. The kernel SPDX patch of the
+replay (core9) sends 73 KB, about 18,000 tokens:
+
+| Part | Bytes |
+|---|---:|
+| System prompt: instructions and classes | 4,700 |
+| Guides (review core, false positives, severity, two patterns) | 10,100 |
+| The patch | 4,200 |
+| Two touched files, whole up to 12 KiB each | 24,600 |
+| Six `git grep` results | 24,100 |
+| Docs | 2,600 |
+
+On the workstation gpt-oss-20b took 84 seconds a request on average
+over the 8 logic patches, and the review 33 of the run's 69 minutes;
+the check pass sends the same context again for every finding and
+turn. A smaller request is faster locally and cheaper hosted, and
+leaves a reasoning model more of its context.
+
+- Files as windows: the lines around each hunk, out to the enclosing
+  function or task, instead of the whole file up to 12 KiB. The patch
+  already carries three lines of context.
+- No `git grep` for a local variable of a Python function or for
+  BitBake's own names: of the six searches here, `inherits` and
+  `build_objset` are locals of the function the patch changes and
+  `__anonymous` is every recipe's anonymous function, 18 KB together.
+  The other three find the helpers the patch calls, which a call with
+  the wrong arguments (class 4) needs.
+- The severity guide goes to the check pass only: layer 3 needs the
+  scale's words, which the schema gives.
+
+Measured on the 8 logic patches and the 13 patches of the clean
+retest: no defect found today may be lost, and the time per patch and
+the tokens are reported next to it. The Claude plugin is unaffected:
+Claude reads what it needs.
+
+## 9. Questions
 
 1. Are classes 1 to 4 the right questions, or should the message
    against the diff (class 1) be split from the rest?
