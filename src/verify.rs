@@ -188,7 +188,8 @@ fn check(
     let schema = Tools::schema();
     let answer = verdict_schema();
     let (mut prompt, mut completion) = (0, 0);
-    for turn in 0..=TURNS {
+    let mut requoted = false;
+    for turn in 0..=TURNS + 1 {
         let offer = tools.filter(|_| turn < TURNS).map(|_| &schema);
         let reply = client.chat_as(&msgs, offer, "verdict", &answer)?;
         prompt += reply.prompt_tokens;
@@ -211,8 +212,18 @@ fn check(
         }
         let mut v = parse(&reply.content)
             .ok_or_else(|| CallError::Failed("the verdict did not match the schema".into()))?;
-        // A confirmation must quote what it rests on, from the request or a tool.
+        // A confirmation must quote what it rests on, from the request or a
+        // tool. One miss may be a misquote: ask once more before refuting.
         if v.verdict == "confirmed" && (squash(&v.quote).len() < 4 || !seen(&msgs, &v.quote)) {
+            if !requoted && turn <= TURNS {
+                requoted = true;
+                let list = msgs.as_array_mut().expect("messages are a list");
+                list.push(json!({"role": "assistant", "content": reply.content}));
+                list.push(json!({"role": "user", "content":
+                    "Your quote is not a line of the request or of a tool's output. \
+                     Copy the line exactly, or answer refuted. JSON only, as before."}));
+                continue;
+            }
             v.verdict = "refuted".into();
             v.reason = format!("confirmed without a quote from the request: {}", v.reason);
         }
