@@ -1,7 +1,8 @@
 # Design draft: bodnuti phase 4, what only a model can see
 
-Status: draft, for the maintainer to decide. Built so far: §2 (branch
-phase4-checks) and the hybrid check pass of §1.1 (branch phase4-hybrid).
+Status: draft, for the maintainer to decide. Built so far: §2, the hybrid
+check pass of §1.1, and the five classes of §0.1 in the prompt and the
+plugin.
 
 Phase 3 (`PHASE3.md`) sends each patch to the model once for review and
 once more for each finding (the check pass). The clean retest of
@@ -104,8 +105,8 @@ The AutoBuilder failures bodnuti ties to a series (§5.7 of `PHASE2.md`)
 are no test set for the model. Of the 14 series tied by a recipe they
 change since October, 8 were tied by the recipe's directory only (a
 python3-cython failure to a python3-subunit upgrade); the tie now
-compares the recipe (branch fix-autobuilder-recipe-tie). The other 6
-are compile and packaging failures that only a build shows.
+compares the recipe. The other 6 are compile and packaging failures that
+only a build shows.
 
 ## 1. A focused pass
 
@@ -153,9 +154,9 @@ openembedded-core and meta-openembedded master:
   `Upstream-Status: Backport` URL whose GitHub, GitLab or cgit commit
   hash is longer than 12 and shorter than 40 characters. One match in
   master.
-- **A CVE tag naming another CVE than its file** (built, branch
-  phase4-checks): a carried patch named for a CVE whose `CVE:` tags name
-  none of the CVEs in its name, so cve-check counts the wrong one as
+- **A CVE tag naming another CVE than its file** (built): a carried
+  patch named for a CVE whose `CVE:` tags name none of the CVEs in its
+  name, so cve-check counts the wrong one as
   fixed. Found by model review in a merged libinput commit (the replay
   of §0.1). Of the 455 such files master added since 2024, six match,
   all slips by their subjects; none on master today.
