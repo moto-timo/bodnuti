@@ -144,6 +144,12 @@ openembedded-core and meta-openembedded master:
   `Upstream-Status: Backport` URL whose GitHub, GitLab or cgit commit
   hash is longer than 12 and shorter than 40 characters. One match in
   master.
+- **A CVE tag naming another CVE than its file** (built, branch
+  phase4-checks): a carried patch named for a CVE whose `CVE:` tags name
+  none of the CVEs in its name, so cve-check counts the wrong one as
+  fixed. Found by model review in a merged libinput commit (the replay
+  of §0.1). Of the 455 such files master added since 2024, six match,
+  all slips by their subjects; none on master today.
 - **`Inactive-Upstream` without a date** (dropped): 36 statuses in
   master give no `[lastcommit: ...]` or `[lastrelease: ...]`, among them
   zip's own patch, which the model had reported.
