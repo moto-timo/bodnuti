@@ -2205,7 +2205,11 @@ mod tests {
             "2 of 3 confirmed line 1, 1 of 3 line 10"
         );
         assert_eq!(r.findings[0].finding.line, Some(1));
-        assert!(r.dropped.iter().any(|d| d.ends_with("(1 of 3 confirmed)")));
+        assert!(
+            r.dropped
+                .iter()
+                .any(|d| d.contains("(1 of 3 confirmed); the finding: "))
+        );
     }
 
     #[test]

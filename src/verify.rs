@@ -109,6 +109,8 @@ pub fn run(
             if client.samples > 1 {
                 why = format!("{why} ({yes} of {} confirmed)", client.samples);
             }
+            // The finding too, so a log shows what was refuted, not only why.
+            why = format!("{why}; the finding: {}", cut(&f.finding.message, 300));
             review.dropped.push(why);
         }
     }
