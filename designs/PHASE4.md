@@ -75,6 +75,20 @@ patches, so the gap is the finder, not the judge. Both the local setup
 and Claude found a defect the maintainers missed in a clean commit:
 libinput's CVE tags name 2025 where the file and the commit name 2026.
 
+On the 8 logic patches alone, with the five classes in the prompt and
+the Qwen judge:
+
+| Finder | Layer 4 | Logic (8) | False shown | Minutes per patch |
+|---|---|---|---|---|
+| gpt-oss-20b | - | 0 | 3 | 8.7 |
+| GLM-5.3 | - | 2 (clang, orc) | 5 | |
+| gpt-oss-20b | Qwen, with tools | 1 (orc) | 3 | 12.3 |
+| gpt-oss-20b | GLM-5.3, with tools | 0 | 1, and 1 arguable | 7.3 |
+
+Layer 4 found nothing new in either setting. The orc finding came from
+the finder in all three gpt-oss runs, and the judge kept it once: the
+judge, not layer 4, decides what shows.
+
 The model's target is the logic, in five classes, each needing the
 intent of the code understood rather than its text matched:
 
