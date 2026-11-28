@@ -448,6 +448,12 @@ struct CheckArgs {
     /// series and its context are sent to the endpoint.
     #[arg(long)]
     review: bool,
+    /// With --review, judge these findings with the check pass instead of
+    /// reviewing: a JSON list of reviews, as a report's "review" holds.
+    /// Patches without one are skipped. For measuring the check pass on
+    /// findings whose truth is known.
+    #[arg(long, value_name = "FILE")]
+    review_findings: Option<PathBuf>,
     /// A TOML file with a [review] table, such as the watcher's watch.toml.
     #[arg(long, default_value = "~/.config/bodnuti/watch.toml")]
     review_config: PathBuf,
@@ -859,6 +865,11 @@ fn check(args: CheckArgs) -> Result<Report> {
             .map(review::Client::new)
             .transpose()?;
         let tree = workspace.path();
+        let given: Option<Vec<review::Review>> = args
+            .review_findings
+            .as_ref()
+            .map(|f| -> Result<_> { Ok(serde_json::from_slice(&std::fs::read(f)?)?) })
+            .transpose()?;
         let (mut down, mut why_down) = (0, String::new());
         for ctx in context
             .iter()
@@ -877,7 +888,13 @@ fn check(args: CheckArgs) -> Result<Report> {
                 .filter(|f| f.patch == Some(ctx.index))
                 .cloned()
                 .collect();
-            let answer = review::review(&client, ctx, &layer1, config.guides.as_deref());
+            let answer = match &given {
+                Some(given) => match given.iter().find(|r| r.index == ctx.index) {
+                    Some(r) => Ok(r.clone()),
+                    None => continue,
+                },
+                None => review::review(&client, ctx, &layer1, config.guides.as_deref()),
+            };
             down = match &answer {
                 Err(review::CallError::Unavailable(e)) => {
                     why_down = e.clone();
@@ -886,6 +903,7 @@ fn check(args: CheckArgs) -> Result<Report> {
                 _ => 0,
             };
             let r = match answer {
+                Ok(r) if given.is_some() => r,
                 Ok(r) => match escalate::wants(ctx, &r)
                     .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
                 {
