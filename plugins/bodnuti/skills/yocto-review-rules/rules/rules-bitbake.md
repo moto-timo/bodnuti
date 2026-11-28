@@ -115,3 +115,17 @@ false. Check a finding against them before reporting it.
 - **Report only when:** the name before `_%` is not the recipe's.
 - Seen as a false finding: devtool test-image "a literal `%` will not
   match the recipe" (2026 replay).
+
+### BB-9 Python functions have `bb`, `os`, `d` and `oe` without an import
+
+- **Not a defect:** a Python function or task in a recipe or class that
+  uses `bb.*`, `os.*`, `d` or an `oe.*` module without importing it.
+- **Why:** BitBake runs these functions with `bb`, `os` and the
+  datastore `d` defined, and imports the `oe` modules that
+  `meta/lib/oe/__init__.py` lists in `BBIMPORTS`, with the modules they
+  import in turn (`oe.spdx30_tasks` brings `oe.sbom30`).
+- **Report only when:** the function uses another module (`json`,
+  `subprocess`, `re`, a module of a layer's own `lib/`) that nothing
+  imports.
+- Seen as a false finding: kernel SPDX "`oe.sbom30` is used without
+  being imported" (2026 replay); OE-Core's kernel.bbclass uses it so.
