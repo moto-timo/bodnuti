@@ -58,6 +58,14 @@ pub struct ReviewConfig {
     /// (designs/PHASE4.md). Unset: the check pass asks the review's model.
     #[serde(default)]
     pub check: Option<Box<ReviewConfig>>,
+    /// Another endpoint and model for layer 4, as a `[review.escalate]`
+    /// table with the same keys; it replaces `escalation_model`. Unset:
+    /// `escalation_model` on the review's endpoint, if set.
+    #[serde(default)]
+    pub escalate: Option<Box<ReviewConfig>>,
+    /// Escalate every patch, not only risky ones: for measuring layer 4.
+    #[serde(default)]
+    pub escalate_all: bool,
     /// `chat_template_kwargs.enable_thinking` for models with switchable
     /// reasoning. Unset: the model's default.
     #[serde(default)]
@@ -117,6 +125,8 @@ impl ReviewConfig {
             docs: None,
             verify: false,
             check: None,
+            escalate: None,
+            escalate_all: false,
             thinking: None,
             reasoning_effort: None,
             retry_effort: None,
@@ -1482,20 +1492,27 @@ impl Store {
     }
 }
 
+/// Layer 4's client: `[review.escalate]` if set, else `escalation_model`
+/// on the review's endpoint, else none.
+pub fn escalation_client(config: &ReviewConfig) -> Result<Option<Client>> {
+    if let Some(c) = &config.escalate {
+        return Client::new(c).map(Some);
+    }
+    let Some(model) = &config.escalation_model else {
+        return Ok(None);
+    };
+    let mut c = Client::new(config)?;
+    c.model = model.clone();
+    c.context_tokens = config.context_tokens;
+    Ok(Some(c))
+}
+
 /// The review step of a poll run: oldest patches first, until the time
 /// slice runs out or the endpoint says 429.
 pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
     let mut client = Client::new(config)?;
     client.context_tokens = config.context_tokens;
-    let escalation = match &config.escalation_model {
-        Some(model) => {
-            let mut c = Client::new(config)?;
-            c.model = model.clone();
-            c.context_tokens = config.context_tokens;
-            Some(c)
-        }
-        None => None,
-    };
+    let escalation = escalation_client(config)?;
     let docs = config
         .docs
         .as_deref()
@@ -1561,7 +1578,9 @@ fn drain(
             // A check pass the endpoint cannot answer leaves the patch
             // queued, like layer 3: its findings were not judged.
             let answer = review(client, &q.context, &q.layer1, guides_dir).and_then(|r| {
-                let r = match crate::escalate::wants(&q.context, &r) {
+                let r = match crate::escalate::wants(&q.context, &r)
+                    .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
+                {
                     Some(why) => {
                         crate::escalate::run(escalation, &q, r, &why, guides_dir, deadline)
                     }
@@ -2252,6 +2271,23 @@ mod tests {
         let check = Client::new(config.check.as_deref().unwrap()).unwrap();
         assert_eq!((check.model.as_str(), check.samples), ("glm", 1));
         assert_eq!(Client::new(&config).unwrap().model, "gpt-oss");
+    }
+
+    #[test]
+    fn layer_4_may_ask_another_endpoint() {
+        let local = "endpoint = \"http://localhost:11434/v1\"\nmodel = \"gpt-oss\"\n";
+        let config: ReviewConfig = toml::from_str(&format!(
+            "{local}escalation_model = \"big\"\n[escalate]\n\
+             endpoint = \"https://hosted.example/v1\"\nmodel = \"glm\"\n"
+        ))
+        .unwrap();
+        assert_eq!(escalation_client(&config).unwrap().unwrap().model, "glm");
+        let config: ReviewConfig =
+            toml::from_str(&format!("{local}escalation_model = \"big\"\n")).unwrap();
+        assert_eq!(escalation_client(&config).unwrap().unwrap().model, "big");
+        let config: ReviewConfig = toml::from_str(local).unwrap();
+        assert!(escalation_client(&config).unwrap().is_none());
+        assert!(!config.escalate_all);
     }
 
     #[test]

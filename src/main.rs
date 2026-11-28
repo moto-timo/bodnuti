@@ -852,14 +852,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     let mut review = Vec::new();
     if let Some(config) = &review_config {
         let client = review::Client::new(config)?;
-        let escalation = match &config.escalation_model {
-            Some(model) => {
-                let mut c = review::Client::new(config)?;
-                c.model = model.clone();
-                Some(c)
-            }
-            None => None,
-        };
+        let escalation = review::escalation_client(config)?;
         let checker = config
             .check
             .as_deref()
@@ -893,7 +886,9 @@ fn check(args: CheckArgs) -> Result<Report> {
                 _ => 0,
             };
             let r = match answer {
-                Ok(r) => match escalate::wants(ctx, &r) {
+                Ok(r) => match escalate::wants(ctx, &r)
+                    .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
+                {
                     Some(why) => escalate::run(
                         escalation.as_ref(),
                         &review::Queued {
