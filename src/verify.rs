@@ -159,6 +159,9 @@ fn check(
          Decide whether it is a real defect that the patch introduces or makes worse, \
          following the false positive guide: look for the line that sets the value \
          elsewhere, the class that already does it, the override that does match. \
+         Refute a finding that a fixed rule could decide by reading the patch \
+         alone (a header's form, a missing tag, whether a name is listed in a \
+         variable): bodnuti's checks cover those. \
          {can}Refuted is the default. Answer confirmed only if a maintainer would \
          agree, and quote in \"quote\" the line from the request or a tool's output \
          that shows the defect; otherwise refuted, with the line that settles it. \

@@ -46,6 +46,11 @@ How to use them:
 - They are not the whole list. Still review the change itself: a broken
   hunk, a wrong path, code that cannot work is a finding even when no
   rule names it, if you can show it from the patch.
+- Spend the review on what needs the code understood: logic, tests,
+  dependencies, a message that does not match the diff. What a fixed
+  rule could find by reading the patch (a header's form, a missing tag,
+  whether a name is listed in a variable) is for the checks: run the
+  `bodnuti` skill for it, and do not report it again from these rules.
 - Some rules say "as of <year>": check the branch. Stable branches keep
   older policy.
 
