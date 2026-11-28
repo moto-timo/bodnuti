@@ -98,9 +98,14 @@ Two limits:
 Measured per class, not as one number: the maintainers' comments of
 2016 to 2025 sorted into the classes give the examples for the prompt
 and the check pass, and a set to tune on; the 8 logic comments of 2026
-and the AutoBuilder failures tied to a series by a recipe it changes
-(§5.7 of `PHASE2.md`), where the failure shows in the patch rather than
-only in a build, stay unseen for the test.
+stay unseen for the test.
+
+The AutoBuilder failures bodnuti ties to a series (§5.7 of `PHASE2.md`)
+are no test set for the model. Of the 14 series tied by a recipe they
+change since October, 8 were tied by the recipe's directory only (a
+python3-cython failure to a python3-subunit upgrade); the tie now
+compares the recipe (branch fix-autobuilder-recipe-tie). The other 6
+are compile and packaging failures that only a build shows.
 
 ## 1. A focused pass
 
