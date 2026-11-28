@@ -1,10 +1,10 @@
-<!-- select: .bb .bbappend .inc .bbclass .patch .diff -->
+<!-- select: .bb .bbappend .inc .bbclass .patch .diff .py -->
 # Rules: BitBake Behaviour That Is Not a Defect
 
 Applies to: any recipe, class or carried patch. Unlike the other files,
 these are not maintainers' objections: they are how BitBake and the OE
-build work, written down because models reviewing the patches of
-26 November 2026 reported each of them as a defect. Every one was
+build work, written down because models reviewing patches of 2026
+reported each of them as a defect. Every one was
 false. Check a finding against them before reporting it.
 
 ### BB-1 Local files in SRC_URI are found, applied and need no checksum
@@ -77,3 +77,41 @@ false. Check a finding against them before reporting it.
   is still wrong: its counts do not match, or the result is broken.
 - Seen as a false finding: charset-normalizer pyproject patch "adds a
   second `requires` key"; the carried patch replaces the line.
+
+### BB-6 An append to a Python function needs no `python` keyword
+
+- **Not a defect:** `do_foo:append() {` or `:prepend` with a Python body,
+  where `do_foo` is a Python function or task.
+- **Why:** the `python` keyword belongs to the function's definition; an
+  append or prepend is joined to it and runs as the same kind of
+  function. OE-Core's `kernel.bbclass` appends to the Python task
+  `do_create_spdx` this way.
+- **Report only when:** the function appended to is a shell function and
+  the body is Python, or the reverse.
+- Seen as a false finding: kernel SPDX "`do_create_spdx:append()` is
+  missing the `python` prefix" (2026 replay).
+
+### BB-7 The git fetcher unpacks into `${BP}`
+
+- **Not a defect:** `S = "${UNPACKDIR}/${BP}"` or a subdirectory of it
+  for a `git://` `SRC_URI`, or no `S` at all.
+- **Why:** since Yocto Project 5.3, `bitbake.conf` sets
+  `BB_GIT_DEFAULT_DESTSUFFIX = "${BP}"`, and the git fetcher unpacks
+  there unless `destsuffix=` says otherwise; `S` defaults to
+  `${UNPACKDIR}/${BP}`. The old `${WORKDIR}/git` holds on branches
+  before 5.3.
+- **Report only when:** `S` names `git` or another directory on a branch
+  with `BB_GIT_DEFAULT_DESTSUFFIX`, or `destsuffix=` sets one that `S`
+  does not follow.
+- Seen as false findings: x265 4.3 "`S` points to a non-existent
+  directory for a git source", twice (2026 replay).
+
+### BB-8 `%` in a bbappend name matches any version
+
+- **Not a defect:** a `.bbappend` named `foo_%.bbappend`, or code that
+  writes one.
+- **Why:** in a bbappend's file name `%` matches the rest of the
+  version, so `foo_%.bbappend` applies to every version of `foo`.
+- **Report only when:** the name before `_%` is not the recipe's.
+- Seen as a false finding: devtool test-image "a literal `%` will not
+  match the recipe" (2026 replay).
