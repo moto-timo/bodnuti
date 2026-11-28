@@ -206,9 +206,18 @@ fn check(
     let mut requoted = false;
     for turn in 0..=TURNS + 1 {
         let offer = tools.filter(|_| turn < TURNS).map(|_| &schema);
+        let start = std::time::Instant::now();
         let reply = client.chat_as(&msgs, offer, "verdict", &answer)?;
         prompt += reply.prompt_tokens;
         completion += reply.completion_tokens;
+        eprintln!(
+            "review: patch {}: check pass, {}, turn {turn}, {} prompt + {} completion tokens, {:.1}s",
+            ctx.index,
+            client.model,
+            reply.prompt_tokens,
+            reply.completion_tokens,
+            start.elapsed().as_secs_f64()
+        );
         if let (Some(tools), false) = (tools, reply.tool_calls.is_empty() || offer.is_none()) {
             let list = msgs.as_array_mut().expect("messages are a list");
             list.push(json!({"role": "assistant", "content": reply.content,
