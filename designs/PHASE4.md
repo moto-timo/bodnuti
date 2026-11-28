@@ -60,8 +60,19 @@ matched 4 of the 13 on form exactly and 2 more on the same line. The
 other 7 are checks still to write (`tag=` on a git `SRC_URI`, `${PN}`
 in its own ptest `RDEPENDS`, a dependency an inherited class adds, a
 Pending status without a reason, an unneeded `PV`, which the model
-found once). The model, gpt-oss-20b finding and GLM-5.3 checking, found
-none of the 8 on logic. Judgment is nobody's target.
+found once). Judgment is nobody's target.
+
+| Who | Form (13) | Logic (8) | False shown |
+|---|---|---|---|
+| The checks | 4, and 2 on the same line | - | - |
+| Local: gpt-oss-20b finds, Qwen3.6-35B-A3B judges | 2, both also checks | 0 | 3, none on the 10 clean commits |
+| gpt-oss-20b finds, GLM-5.3 judges (32 of the 35 patches) | 1 | 0 | 1 |
+| Claude Code (Sonnet) with the plugin, mail only, 2 of 3 runs | 9 | 4 (6 in at least one run) | none on the 10 clean commits; not counted on the rest |
+
+The local finder answered with an empty list on most of the logic
+patches, so the gap is the finder, not the judge. Both the local setup
+and Claude found a defect the maintainers missed in a clean commit:
+libinput's CVE tags name 2025 where the file and the commit name 2026.
 
 The model's target is the logic, in five classes, each needing the
 intent of the code understood rather than its text matched:
