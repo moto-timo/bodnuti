@@ -84,7 +84,7 @@ intent of the code understood rather than its text matched:
 | 2. The effect on others | a `return` in a function that bbappends extend (kernel.bbclass); a flag that also reaches native and nativesdk builds (clang); files moved away from other machines (linux-firmware) | needs the users of the change |
 | 3. A combination left out | vulkan without x11 or wayland fails to build (gstreamer1.0-plugins-bad); a dependency detected rather than set by an option, so not reproducible (orc) | needs the feature combinations played through |
 | 4. Code in a carried patch or test | test modules that use `io`, `Image` and `BytesIO` without importing them (python3-pillow) | the upstream project's language, not BitBake |
-| 5. A backport or CVE fix untrue to upstream | a comment that is not in the upstream commit (libjitterentropy); Backport for a commit in no release (libgpiod) | needs upstream, which the request does not carry |
+| 5. A backport or CVE fix untrue to upstream | a comment that is not in the upstream commit (libjitterentropy); a patch exported before upstream took it, without upstream's trailers or its stable branch (libgpiod) | needs upstream, which the request does not carry |
 
 Two limits:
 
@@ -93,8 +93,8 @@ Two limits:
   awinic) is a rule once the recipe is parsed, and an undefined name in
   a carried Python patch is pyflakes on the patched upstream source when
   that source is at hand. By §0 these become checks.
-- Class 5 needs a tool that fetches the upstream commit. Until there is
-  one it is not the model's target.
+- Class 5 needs the upstream commit fetched (§7). Until then it is not
+  the model's target.
 
 Measured per class, not as one number: the maintainers' comments of
 2016 to 2025 sorted into the classes give the examples for the prompt
@@ -191,11 +191,13 @@ so the replay's 105 Claude sessions show where the plugin falls short:
   libjitterentropy, and one run found the maintainer's point (the
   carried patch is not the commit it claims); without the URL named, in
   none.
-- Fetching the commit is not enough for class 5. On libgpiod Claude
-  fetched it in 3 of 3 runs, found the hunks identical and reported
-  nothing; the maintainer's point was that the commit is in no release
-  yet. A tool for class 5 has to tell which releases contain a commit
-  as well as its diff.
+- Fetching the commit's diff is not enough for class 5. On libgpiod
+  Claude fetched it in 3 of 3 runs, found the hunks identical and
+  reported nothing. The upstream maintainer asked for the patch as it
+  is on the v1.6.x branch, with its `Link:` and his `Signed-off-by:`,
+  which the carried patch lacks; Claude saw them missing and called it
+  normal. A tool for class 5 has to show the commit's message and
+  branches as well as its diff.
 - A benchmark must not run with the user's own setup: every session
   carried about 48,000 characters of the user's MCP server instructions.
   `--strict-mcp-config` drops them.
@@ -220,7 +222,51 @@ the pass, for gpt-oss-20b on the 16 GB GPU and for GLM-5.3. Each is
 kept if it finds defects the code review misses without adding false
 findings the check pass lets through.
 
-## 7. Questions
+## 7. Upstream for a backport
+
+Class 5 of §0.1 needs the upstream commit, which the request does not
+carry, and Claude's transcripts (§4) show that the commit's diff alone
+is not enough: libgpiod's backport matched its commit hunk for hunk,
+and the maintainer's point was its missing trailers and branch.
+
+Of the 432 `Upstream-Status: Backport` lines in the patch files of
+openembedded-core and meta-openembedded, 338 give a commit URL, 271 of
+them on GitHub; the rest are GitLab instances, cgit and gitweb.
+
+For a carried patch whose header gives such a URL, bodnuti, not the
+model, fetches the commit:
+
+- The URL is from the mail, so it is matched against fixed forms
+  (`https://<host>/<owner>/<repo>/commit/<hash>`, GitLab's
+  `/-/commit/<hash>`, cgit's `/commit/?id=<hash>`), the host against a
+  list, and the hash must be hex; from these bodnuti builds the clone
+  URL. Nothing else from the mail or the model reaches git.
+- `git fetch --filter=blob:none` of that repository into a cache in
+  the work directory, in the step that already has the network for b4,
+  not in the check container. A repository over a size limit (the
+  kernel) gets only the commit's `.patch` and no branch or tag answer.
+- From the fetch: whether the commit exists, the branches and tags that
+  contain it (`git branch -r --contains`, `git tag --contains`),
+  whether the carried hunks are the commit's (`git patch-id` of both),
+  and the trailers upstream's message has that the carried one lacks
+  (`Signed-off-by:`, `Link:`, `Reviewed-by:`).
+
+What a fixed rule can say from that is a check (§0): a Backport to a
+commit that does not exist. Missing upstream trailers and the branches
+and tags go to the model with the diff, as facts; they become a rule
+only once maintainers confirm one. Only a
+patch whose hunks differ goes to the model: layer 4 gets both diffs as
+a tool's output and says whether the difference is an adaptation the
+header names (libjitterentropy's 3.7.0 rework) or code upstream does
+not have.
+
+The plugin's skill says the same for Claude: fetch the commit, and ask
+which tags contain it.
+
+Measured on the replay's two class 5 cases, then on every backport of
+a month of the lists, counting fetch failures and time per patch.
+
+## 8. Questions
 
 1. Is one pass the right cut, or should commit hygiene (message against
    diff) be a second?
@@ -235,3 +281,8 @@ findings the check pass lets through.
    gpt-oss-20b (3.6B active) is already among the fast ones. This needs
    a model per pass in `[review]`; measure it against one model for
    everything.
+5. Which status does a backport of a commit in no release take? The
+   libgpiod maintainer asked for `Accepted` in 2026, but the recipe
+   style guide says `Backport` covers a commit "included in the next
+   release", and `Accepted` was replaced by `Backport` in 3.2. bodnuti
+   follows the guide unless OE maintainers say otherwise.
