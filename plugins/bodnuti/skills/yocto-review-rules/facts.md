@@ -16,8 +16,12 @@
 - In a backported patch file, the From line carries the hash of the
   local cherry-pick, so it differs from the upstream commit that
   Upstream-Status names; that is normal.
-- BitBake tracks functions of oe.* modules named in vardeps, such as
-  oe.utils.foo, like variables.
+- BitBake puts every variable a function reads by its literal name
+  (d.getVar("X"), ${X}) into the task's signature by itself; vardeps is
+  needed only for names built at run time. It tracks functions of oe.*
+  modules named in vardeps, such as oe.utils.foo, like variables.
+- A :append or :prepend to a python function is pasted into the same
+  body, so a return in it also skips every append after it.
 - A layer's master branch builds against OE-Core and BitBake master;
   the cover letter or the series may say which change a patch needs.
 - A patch that refreshes an existing patch file (a version upgrade) is
