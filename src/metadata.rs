@@ -301,6 +301,20 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
         }
     }
 
+    for (file, number, t) in tags {
+        if let Some(message) = cve_tag_mismatch(file, &t) {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.cve-tag".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(file.to_string()),
+                line: Some(number),
+                message,
+            });
+        }
+    }
+
     let explained = patch
         .commit_message()
         .lines()
@@ -350,19 +364,6 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
             line: first,
             message: "LIC_FILES_CHKSUM changed without a \"License-Update:\" line in the commit message saying why".into(),
         });
-    }
-    for (file, number, t) in tags {
-        if let Some(message) = cve_tag_mismatch(file, &t) {
-            findings.push(Finding {
-                tool: Tool::Bodnuti,
-                check: "bodnuti.metadata.cve-tag".into(),
-                severity: Severity::Warning,
-                patch: Some(patch.index),
-                file: Some(file.to_string()),
-                line: Some(number),
-                message,
-            });
-        }
     }
     findings
 }
