@@ -185,7 +185,9 @@ fn check(
          elsewhere, the class that already does it, the override that does match. \
          Refute a finding that a fixed rule could decide by reading the patch \
          alone (a header's form, a missing tag, whether a name is listed in a \
-         variable): bodnuti's checks cover those. \
+         variable): bodnuti's checks cover those. Refute a finding that only \
+         supposes (\"likely\", \"may\", \"if ... then\") unless a line of the \
+         request or a tool's output shows what it supposes. \
          {can}Refuted is the default. Answer confirmed only if a maintainer would \
          agree, and quote in \"quote\" the line from the request or a tool's output \
          that shows the defect; otherwise refuted, with the line that settles it. \
