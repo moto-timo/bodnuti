@@ -1424,6 +1424,7 @@ mod tests {
                 category: "dependency".into(),
                 confidence: "high".into(),
                 evidence: String::new(),
+                votes: None,
             }],
             explanations: vec![],
             dropped: vec![],

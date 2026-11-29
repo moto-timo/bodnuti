@@ -306,6 +306,10 @@ pub struct ModelFinding {
     /// how answers of several samples are matched (review()).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub evidence: String,
+    /// The check pass's votes, confirmed and asked, so runs can measure
+    /// how often samples of one model disagree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub votes: Option<[u32; 2]>,
 }
 
 /// A plain-language note on a layer 1 finding, located by its check, file
@@ -1183,6 +1187,7 @@ fn validate(
             category: f.category,
             confidence: f.confidence.as_str().into(),
             evidence: f.evidence.clone(),
+            votes: None,
         });
     }
     let explanations = answer
@@ -1927,6 +1932,7 @@ mod tests {
                 category: "other".into(),
                 confidence: "high".into(),
                 evidence: String::new(),
+                votes: None,
             });
         }
         let r = crate::verify::run(&client(&url), &ctx(), &[], None, None, r).unwrap();
@@ -2107,6 +2113,7 @@ mod tests {
                 category: "other".into(),
                 confidence: "high".into(),
                 evidence: String::new(),
+                votes: None,
             });
         }
         let tools = crate::escalate::Tools {
@@ -2380,6 +2387,7 @@ mod tests {
             category: "other".into(),
             confidence: "high".into(),
             evidence: String::new(),
+            votes: None,
         });
         let r = crate::verify::run(&c, &ctx(), &[], None, None, r).unwrap();
         assert_eq!(r.findings.len(), 1, "{:?}", r.dropped);
@@ -2612,6 +2620,7 @@ mod tests {
             category: "other".into(),
             confidence: "low".into(),
             evidence: String::new(),
+            votes: None,
         };
         let back: ModelFinding = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(back.category, "other");

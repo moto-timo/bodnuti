@@ -81,6 +81,12 @@ pub fn run(
                 Ok((v, prompt, completion)) => {
                     review.prompt_tokens += prompt;
                     review.completion_tokens += completion;
+                    eprintln!(
+                        "review: patch {}: check pass vote: {at}: {}: {}",
+                        ctx.index,
+                        v.verdict,
+                        cut(&v.reason, 200)
+                    );
                     if v.verdict == "confirmed" {
                         yes += 1;
                     } else if why.is_empty() {
@@ -109,6 +115,8 @@ pub fn run(
             }
         }
         if yes * 2 > client.samples {
+            let mut f = f;
+            f.votes = Some([yes, asked]);
             review.findings.push(f);
         } else {
             if client.samples > 1 {
