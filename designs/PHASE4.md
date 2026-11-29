@@ -322,6 +322,32 @@ the recipe, which is untrusted like the mail:
 - The tools then read that tree as `grep` and `show` read the patched
   one: fixed strings, the same caps.
 
+### 7.2 Tools by layer (draft)
+
+A rule for which layer may use what, by cost and risk:
+
+| Layer | Tools |
+|---|---|
+| 3, the review | none: the request alone |
+| The check pass | read-only and local: `grep`, `show`, `log` on the patched tree |
+| 4, escalation | everything that costs time or reaches the network: the upstream source (§7.1), the upstream commit of a backport (§7), later heavier checks such as pyflakes on the patched upstream source |
+
+Network access and code from elsewhere then happen in one layer and for
+few patches. The check pass still needs upstream at times: on orc its
+votes split over whether upstream has a meson option, which only the
+upstream source settles, and orc's patch touches no class, so today's
+rules would not escalate it.
+
+So a check pass that cannot settle a finding locally escalates the
+patch instead of refuting the finding: when its votes split, or when a
+vote refutes or confirms on a claim about upstream or about something
+missing that no tool output in the conversation shows. Layer 4 then
+judges that finding with all tools; its verdict replaces the check
+pass's. Layer 4 stays the only layer with the network.
+
+To build after the current measurements; measured on the judge set and
+the logic set, counting escalations and time.
+
 ## 8. Smaller requests
 
 A request is mostly context, not patch. The kernel SPDX patch of the
