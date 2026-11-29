@@ -303,7 +303,8 @@ asserting that upstream has no meson option for it; nothing in the
 request could show either way. Class 4 (code in the upstream project)
 needs the same source.
 
-Two more read-only tools, `upstream_grep` and `upstream_show`, take a
+With `upstream = true` (off by default, as it reaches the network), two
+more read-only tools, `upstream_grep` and `upstream_show`, take a
 recipe of the tree after the patch and read its upstream source at
 the recipe's version. bodnuti, not the model, gets that source, from
 the recipe, which is untrusted like the mail:

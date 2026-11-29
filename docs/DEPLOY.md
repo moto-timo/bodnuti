@@ -621,7 +621,7 @@ $EDITOR ~/.config/bodnuti/review.key
 ```
 
 The worker needs outbound 443 to `api.friendli.ai` (table at the top).
-With `verify = true` the check pass may also read a recipe's upstream
+With `upstream = true` the check pass may also read a recipe's upstream
 source: the poll process, not the container, then fetches the tarball or
 git commit the recipe names, from hosts the layer already uses, over
 http or https, and keeps it in the clone under `refs/bodnuti/upstream/`.

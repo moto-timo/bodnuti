@@ -90,6 +90,10 @@ pub struct ReviewConfig {
     /// does not: "Reasoning effort is set to xhigh. ..."
     #[serde(default)]
     pub system_prefix: Option<String>,
+    /// The check pass and layer 4 may read a recipe's upstream source,
+    /// which bodnuti fetches over the network (designs/PHASE4.md §7.1).
+    #[serde(default)]
+    pub upstream: bool,
     /// How many times layer 3 asks, and the check pass asks about each
     /// finding: layer 3's findings are merged, and the check pass shows a
     /// finding only when most of its answers confirm it. A model sampled
@@ -141,6 +145,7 @@ impl ReviewConfig {
             retry_effort: None,
             temperature: None,
             system_prefix: None,
+            upstream: false,
             samples: default_samples(),
             questions: false,
             min_confidence: default_min_confidence(),
@@ -472,6 +477,7 @@ pub struct Client {
     rate_waits: Vec<u64>,
     temperature: Option<f32>,
     system_prefix: Option<String>,
+    pub(crate) upstream: bool,
     agent: ureq::Agent,
     format: Cell<Format>,
     /// Set for a retry after the reasoning used up max_tokens: ask for
@@ -513,6 +519,7 @@ impl Client {
         client.questions = config.questions;
         client.temperature = config.temperature;
         client.system_prefix = config.system_prefix.clone();
+        client.upstream = config.upstream;
         Ok(client)
     }
 
@@ -544,6 +551,7 @@ impl Client {
             questions: false,
             temperature: None,
             system_prefix: None,
+            upstream: false,
             rate_waits: vec![5, 20, 60],
             retry_effort: "none".into(),
         }
