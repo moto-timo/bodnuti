@@ -46,20 +46,15 @@ conflicting knobs.
   sysroot, and an upstream removal of the option goes unnoticed.
 - **Fix:** fill both fields, e.g.
   `PACKAGECONFIG[ldap] = "--with-ldap,--without-ldap,openldap"`.
-- **Do not report when:** the build files or the commit message show that
-  upstream has no option for that side, or that the feature is controlled
-  elsewhere. A knob that only adds a dependency while the build system
-  finds the feature by itself (meson's `find_program()` or `dependency()`,
-  autoconf's `AC_CHECK_*`) is the case this rule is about, not an
-  exception: the feature then follows the sysroot.
+- **Do not report when:** the build files show that upstream has no
+  option for that side.
 - **Evidence:**
   - "This needs a negative condition as well, otherwise upstream defaults
     may result in an incorrect configuration" (mesa: enable imagination
     powervr support, 2024-03)
   - "If upstream decides to remove support for any of these, we'll be able
     to catch that." (file: add PACKAGECONFIG for auto options, 2020-05)
-  - orc: a `hotdoc` knob with only `hotdoc-native` in DEPENDS and blank
-    meson options, sent back in review (2026 replay)
+  - orc's `hotdoc` knob with only a DEPENDS (2026 replay)
 
 ### PKGCFG-3 Fields in the wrong position
 
