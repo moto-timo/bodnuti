@@ -74,8 +74,9 @@ pub fn run(
         );
         // Asked `samples` times: shown when most answers confirm it. A
         // failed answer counts as a refutation, refuted being the default.
-        let (mut yes, mut why) = (0, String::new());
-        for _ in 0..client.samples {
+        let (mut yes, mut asked, mut why) = (0, 0, String::new());
+        while !decided(yes, asked, client.samples) {
+            asked += 1;
             match check(client, ctx, layer1, guides_dir, tools, &f) {
                 Ok((v, prompt, completion)) => {
                     review.prompt_tokens += prompt;
@@ -107,7 +108,7 @@ pub fn run(
             review.findings.push(f);
         } else {
             if client.samples > 1 {
-                why = format!("{why} ({yes} of {} confirmed)", client.samples);
+                why = format!("{why} ({yes} of {asked} confirmed)");
             }
             // The finding too, so a log shows what was refuted, not only why.
             why = format!("{why}; the finding: {}", cut(&f.finding.message, 300));
@@ -115,6 +116,13 @@ pub fn run(
         }
     }
     Ok(review)
+}
+
+/// Whether `samples` answers can no longer change the majority after
+/// `asked` of them, `yes` confirming: with three, two that agree decide,
+/// and the third answer, minutes of decoding on a local model, is skipped.
+fn decided(yes: u32, asked: u32, samples: u32) -> bool {
+    asked >= samples || yes * 2 > samples || (asked - yes) * 2 >= samples
 }
 
 /// The model's verdict on one finding, and the tokens it took.
@@ -291,6 +299,22 @@ fn claims_absence(message: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::decided;
+
+    #[test]
+    fn sampling_stops_once_the_majority_is_decided() {
+        // Three samples: two that agree decide, a split needs the third.
+        assert!(!decided(0, 0, 3));
+        assert!(!decided(1, 1, 3));
+        assert!(decided(2, 2, 3));
+        assert!(decided(0, 2, 3));
+        assert!(!decided(1, 2, 3));
+        assert!(decided(1, 3, 3));
+        // One sample: one answer; two: both must confirm.
+        assert!(decided(0, 1, 1));
+        assert!(decided(0, 1, 2));
+        assert!(!decided(1, 1, 2));
+    }
     use super::*;
 
     #[test]
