@@ -54,7 +54,6 @@ conflicting knobs.
     powervr support, 2024-03)
   - "If upstream decides to remove support for any of these, we'll be able
     to catch that." (file: add PACKAGECONFIG for auto options, 2020-05)
-  - orc's `hotdoc` knob with only a DEPENDS (2026 replay)
 
 ### PKGCFG-3 Fields in the wrong position
 
