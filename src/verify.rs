@@ -97,10 +97,14 @@ pub fn run(
                         );
                     }
                 }
-                Err(CallError::Failed(e)) if why.is_empty() => {
-                    why = format!("not confirmed, the check pass failed: {at}: {e}");
+                Err(CallError::Failed(e)) => {
+                    // Counted as a refutation, so say so: Qwen3.8 thinking
+                    // past max_tokens refuted true findings unseen.
+                    eprintln!("review: patch {}: check pass failed: {at}: {e}", ctx.index);
+                    if why.is_empty() {
+                        why = format!("not confirmed, the check pass failed: {at}: {e}");
+                    }
                 }
-                Err(CallError::Failed(_)) => {}
                 Err(e) => return Err(e),
             }
         }
