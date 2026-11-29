@@ -1439,6 +1439,15 @@ fn review_once(
                 return Err(CallError::Unavailable(e));
             }
             Err(CallError::Unavailable(e) | CallError::Failed(e)) => {
+                // Asked again, after a cut answer without reasoning: say
+                // so, or the log shows only the plainer second answer.
+                eprintln!(
+                    "review: patch {}: {}, attempt {} failed after {:.1}s: {e}",
+                    ctx.index,
+                    client.model,
+                    attempt + 1,
+                    start.elapsed().as_secs_f64()
+                );
                 last = e;
                 continue;
             }
