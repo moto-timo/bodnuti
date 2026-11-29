@@ -252,6 +252,36 @@ the findings of the replay that were shown and read by hand (4 true,
 10 false) are judged again under each setting, such as with and
 without the review rules, so a rule that misleads the judge shows.
 
+### 6.1 The AutoBuilder as a second truth (draft)
+
+Maintainers' inline comments are one truth; whether the patch built is
+another. bodnuti already traces the AutoBuilder's builds of staging
+branches to the series they carried and records the failures it can
+pin on a series (`src/autobuilder.rs`, PHASE2 §5.7). The replay adds,
+for each patch, what the AutoBuilder found:
+
+- built without a failure pinned on it, failed, or never staged;
+- a bodnuti finding that predicts a failure the AutoBuilder then had
+  counts as confirmed, even without a maintainer comment;
+- a finding that claims a build failure on a patch that built cleanly
+  on every machine counts as false.
+
+Needs `state/autobuilder/` of the worker, or the AutoBuilder's public
+JSON for the replayed months, matched by patch-id.
+
+### 6.2 Learning from each month (draft)
+
+After each replayed month a script lists what went wrong: maintainer
+comments bodnuti missed, bodnuti findings nothing confirms (neither a
+comment nor the AutoBuilder), and check-pass votes that split or
+failed, each with the votes' reasons from the log. Each item is traced
+by hand to its cause and fixed where the cause is bodnuti's: a rule
+corrected or shortened (or deleted), a check written, a tool added, a
+prompt or protocol error fixed. The fix is measured on the next older
+month, never on the month it came from. Rules are not rewritten by a
+model on its own: they are maintainers' knowledge, and a model would
+bend them to its own mistakes.
+
 ## 7. Upstream for a backport
 
 Class 5 of §0.1 needs the upstream commit, which the request does not
