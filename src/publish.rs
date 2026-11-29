@@ -44,6 +44,9 @@ struct Row<'a> {
     revisions: Vec<Revision<'a>>,
     /// For a resend, its original's result: class and label.
     original: Option<(&'static str, String)>,
+    /// The findings model review showed across its patches; None when no
+    /// patch has been reviewed (yet).
+    model: Option<usize>,
 }
 
 /// A revision of one patch of a series, sent as a reply: checked as a
@@ -298,12 +301,24 @@ pub fn render(config: &Config, states: &BTreeMap<String, ListState>, now: u64) -
                 continue;
             }
             let report = read_report(&config.state, list, record)?;
+            let reviewed: Vec<Review> = if lore::safe_id(&record.tracked.root) {
+                review::Store::new(&config.state)
+                    .results(list, &record.tracked.root)
+                    .into_values()
+                    .filter(|r| r.outcome == review::Outcome::Reviewed)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let model =
+                (!reviewed.is_empty()).then(|| reviewed.iter().map(|r| r.findings.len()).sum());
             rows.push(Row {
                 list,
                 record,
                 report,
                 revisions: Vec::new(),
                 original: None,
+                model,
             });
         }
     }
@@ -596,13 +611,13 @@ const STYLE: &str = r#"
   th, td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; }
   td.subject { overflow-wrap: anywhere; }
-  td.when, td.list, td.result, td.applied { white-space: nowrap; }
+  td.when, td.list, td.result, td.model, td.applied { white-space: nowrap; }
   table.index { table-layout: fixed; font-size: .85rem; }
   table.index th, table.index td { padding: .3rem .5rem; }
   table.index tr:hover td { background: var(--card); }
   table.index th.when { width: 8.5rem; } table.index th.list { width: 11rem; }
   table.index th.author { width: 10rem; } table.index th.result { width: 9rem; }
-  table.index th.applied { width: 8rem; }
+  table.index th.applied { width: 8rem; } table.index th.model { width: 8rem; }
   table.index td.list, table.index td.author { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .clean { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--error); }
   code, pre { font: .88rem/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
@@ -694,7 +709,8 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
     }
     body.push_str(
         "<th class=\"subject\">Series</th><th class=\"wide author\">Author</th>\
-         <th class=\"result\">Result</th><th class=\"wide applied\">Upstream</th></tr>\n",
+         <th class=\"result\">Result</th><th class=\"wide model\">Model review</th>\
+         <th class=\"wide applied\">Upstream</th></tr>\n",
     );
     for row in rows {
         let _ = write!(
@@ -726,7 +742,13 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
-             <td class=\"result {class}\">{label}</td><td class=\"wide applied\">{}</td></tr>",
+             <td class=\"result {class}\">{label}</td><td class=\"wide model\">{}</td>\
+             <td class=\"wide applied\">{}</td></tr>",
+            match row.model {
+                None => "&ndash;".to_string(),
+                Some(0) => "no findings".to_string(),
+                Some(n) => plural(n, "finding"),
+            },
             row.applied()
         );
     }
@@ -1399,6 +1421,7 @@ mod tests {
             report: Some(report(vec![])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         let html = index_page(&[row], None, "now");
         assert!(!html.contains("<script>"), "{html}");
@@ -1561,6 +1584,7 @@ mod tests {
             report: Some(report(vec![apply_failure()])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         assert_eq!(row.outcome(), Outcome::AlreadyApplied);
         assert_eq!(row.applied(), "applied");
@@ -1572,6 +1596,7 @@ mod tests {
             report: Some(report(vec![apply_failure()])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         assert_eq!(
             row.outcome(),
@@ -1580,6 +1605,28 @@ mod tests {
                 total: 1
             }
         );
+    }
+
+    #[test]
+    fn the_index_shows_what_model_review_found() {
+        let rec = record(Status::Checked, &[]);
+        let row = |model| Row {
+            list: "l",
+            record: &rec,
+            report: Some(report(vec![])),
+            revisions: Vec::new(),
+            original: None,
+            model,
+        };
+        let rows = [row(None), row(Some(0)), row(Some(2))];
+        let html = index_page_of(&rows.iter().collect::<Vec<_>>(), Some("l"), "now");
+        assert!(html.contains("<th class=\"wide model\">Model review</th>"));
+        for cell in ["&ndash;", "no findings", "2 findings"] {
+            assert!(
+                html.contains(&format!("<td class=\"wide model\">{cell}</td>")),
+                "{cell}"
+            );
+        }
     }
 
     #[test]
@@ -1612,6 +1659,7 @@ mod tests {
                 report: None,
                 revisions: Vec::new(),
                 original: None,
+                model: None,
             };
             assert_eq!(row.outcome(), outcome, "{status:?}");
         }
