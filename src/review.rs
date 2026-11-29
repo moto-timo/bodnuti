@@ -180,8 +180,9 @@ fn default_timeout() -> u64 {
 
 /// Patches waiting longer than this are skipped (§2).
 pub const MAX_AGE_SECS: u64 = 3 * 24 * 3600;
-/// A model's message is cut to this many characters (§5.3).
-const MESSAGE_CAP: usize = 500;
+/// A model's message is cut to this many characters (§5.3): room for a
+/// finding's reasoning, which 500 cut mid-sentence.
+const MESSAGE_CAP: usize = 2000;
 /// A model finding this close to a layer 1 finding in the same file
 /// restates it (§5.3).
 const RESTATE_LINES: u32 = 3;
@@ -1040,7 +1041,11 @@ pub(crate) fn parse(text: &str) -> Option<Answer> {
 }
 
 fn cut(s: &str) -> String {
-    s.chars().take(MESSAGE_CAP).collect()
+    if s.chars().count() <= MESSAGE_CAP {
+        return s.to_string();
+    }
+    // Marked, so a reader sees the message goes on.
+    s.chars().take(MESSAGE_CAP - 1).chain(['…']).collect()
 }
 
 /// A line as compared for evidence: without diff markers or spacing. A
@@ -1820,7 +1825,7 @@ mod tests {
 
     fn finding(file: &str, line: Option<u32>) -> Value {
         json!({"file": file, "line": line, "category": "dependency", "severity": "warning",
-               "message": "m".repeat(600), "confidence": "high",
+               "message": "m".repeat(2500), "confidence": "high",
                "evidence": "+DEPENDS += \"x\""})
     }
 
@@ -1849,6 +1854,7 @@ mod tests {
             Some("meta/recipes-foo/foo/foo_1.0.bb")
         );
         assert_eq!(f.finding.message.chars().count(), MESSAGE_CAP);
+        assert!(f.finding.message.ends_with('…'), "a cut message says so");
         assert_eq!(f.category, "dependency");
         assert_eq!(r.dropped.len(), 3);
         assert!(r.dropped[0].starts_with("file not in request"));
