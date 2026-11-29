@@ -85,6 +85,11 @@ pub struct ReviewConfig {
     /// decoding (0), which makes them reason in loops.
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// Text put before the system prompt. Qwen3.8 reads its reasoning
+    /// level from such a line, which its chat template writes but Ollama
+    /// does not: "Reasoning effort is set to xhigh. ..."
+    #[serde(default)]
+    pub system_prefix: Option<String>,
     /// How many times layer 3 asks, and the check pass asks about each
     /// finding: layer 3's findings are merged, and the check pass shows a
     /// finding only when most of its answers confirm it. A model sampled
@@ -135,6 +140,7 @@ impl ReviewConfig {
             reasoning_effort: None,
             retry_effort: None,
             temperature: None,
+            system_prefix: None,
             samples: default_samples(),
             questions: false,
             min_confidence: default_min_confidence(),
@@ -465,6 +471,7 @@ pub struct Client {
     /// Seconds to wait after each HTTP 429 before asking again.
     rate_waits: Vec<u64>,
     temperature: Option<f32>,
+    system_prefix: Option<String>,
     agent: ureq::Agent,
     format: Cell<Format>,
     /// Set for a retry after the reasoning used up max_tokens: ask for
@@ -505,6 +512,7 @@ impl Client {
         client.samples = config.samples.max(1);
         client.questions = config.questions;
         client.temperature = config.temperature;
+        client.system_prefix = config.system_prefix.clone();
         Ok(client)
     }
 
@@ -535,6 +543,7 @@ impl Client {
             samples: 1,
             questions: false,
             temperature: None,
+            system_prefix: None,
             rate_waits: vec![5, 20, 60],
             retry_effort: "none".into(),
         }
@@ -546,6 +555,12 @@ impl Client {
             "messages": messages,
             "max_tokens": self.max_tokens,
         });
+        if let (Some(prefix), Some(system)) = (
+            &self.system_prefix,
+            body["messages"][0]["content"].as_str().map(str::to_owned),
+        ) {
+            body["messages"][0]["content"] = json!(format!("{prefix}\n\n{system}"));
+        }
         if let Some(t) = self.temperature {
             body["temperature"] = json!(t);
         }
@@ -2432,6 +2447,22 @@ mod tests {
         c.retry_effort = "low".into();
         review(&c, &ctx(), &[], None).unwrap();
         assert!(seen.lock().unwrap()[1].contains(r#""reasoning_effort":"low""#));
+    }
+
+    #[test]
+    fn the_system_prefix_comes_first() {
+        let (url, seen) = stub(vec![ok(&answer(vec![]))]);
+        let mut c = client(&url);
+        c.system_prefix = Some("Reasoning effort is set to xhigh.".into());
+        review(&c, &ctx(), &[], None).unwrap();
+        let sent: Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+        assert_eq!(sent["messages"][0]["role"], "system");
+        assert!(
+            sent["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Reasoning effort is set to xhigh.\n\n")
+        );
     }
 
     #[test]
