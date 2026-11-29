@@ -8,7 +8,7 @@ model = "bodnuti-qwen3.8-27b-48k-text"
 verify = true
 context_tokens = 49152
 max_tokens = 16000
-timeout_seconds = 3600
+timeout_seconds = 14400       # 4 h: a laptop iGPU thinks at 2-3 tokens/s
 
 [review.check]
 endpoint = "http://localhost:11434/v1"
@@ -17,7 +17,7 @@ verify = true
 tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]
 context_tokens = 49152
 max_tokens = 16000
-timeout_seconds = 3600
+timeout_seconds = 14400       # 4 h: a laptop iGPU thinks at 2-3 tokens/s
 
 [review.escalate]
 endpoint = "http://localhost:11434/v1"
@@ -27,4 +27,4 @@ tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]
 system_prefix = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer."
 context_tokens = 65536
 max_tokens = 40000
-timeout_seconds = 7200
+timeout_seconds = 14400
