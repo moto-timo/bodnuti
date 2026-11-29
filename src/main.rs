@@ -1087,6 +1087,17 @@ mod tests {
     }
 
     #[test]
+    fn the_review_profiles_parse() {
+        for entry in std::fs::read_dir("config/review").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                let c = review_config(&review_args(path.to_str().unwrap(), None, None));
+                assert!(c.is_ok(), "{}: {:?}", path.display(), c.err());
+            }
+        }
+    }
+
+    #[test]
     fn another_review_endpoint_does_not_get_the_key() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("watch.toml");

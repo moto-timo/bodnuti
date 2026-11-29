@@ -75,7 +75,14 @@ docs = "~/docs-index.json"   # optional, from bench/phase3/docs_index.py
 verify = true                # the check pass
 ```
 
-or a model of your own, which sends no key:
+Ready-made settings for whole setups, endpoint, model and parameters,
+are in [`config/review/`](config/review/): Qwen3.8 on your own GPU
+(`qwen3.8-local.toml`, with layer 4 at xhigh in
+`qwen3.8-local-escalate.toml`, and the Modelfile) and GLM-5.3 hosted
+(`glm-hosted.toml`). Pick one with `--review-config`; `upstream = true`
+in a profile lets the check pass fetch recipes' upstream source.
+
+Or a model of your own, which sends no key:
 
 ```
 bodnuti check --review --review-endpoint http://localhost:11434/v1 \
@@ -152,7 +159,9 @@ Any OpenAI-compatible server works; these steps use
    card, gemma4 26B-A4B at 4 bits (`UD-IQ4_XS`, 13.6 GB) with a 24k context
    fits; the default 4-bit builds of 26B to 27B models (17 to 18 GB) do
    not. Leave out the vision projector if the build has one separate.
-3. **Make a model with the context set,** for example:
+3. **Make a model with the context set:** for Qwen3.8 use
+   [`config/review/qwen3.8-27b.Modelfile`](config/review/qwen3.8-27b.Modelfile)
+   and `qwen3.8-local.toml`; for another model, for example:
 
    ```
    ollama pull hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS
