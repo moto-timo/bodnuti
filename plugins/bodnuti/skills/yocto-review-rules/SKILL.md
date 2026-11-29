@@ -56,6 +56,9 @@ How to use them:
 - Before reporting that something is not defined, does not exist or
   lives elsewhere, search the layer for it; with the mail only, say
   that you could not check rather than report it.
+- Before saying what upstream has or lacks (a build option, a file, a
+  function), read the upstream source at the recipe's version, from its
+  `SRC_URI` and `SRCREV` or checksum, as bodnuti's upstream tools do.
 - What a fixed rule could find by reading the patch (a header's form, a
   missing tag, whether a name is listed in a variable) is for the
   checks: run the `bodnuti` skill for it, and do not report it again
