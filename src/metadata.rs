@@ -11,7 +11,8 @@
 //! One more reads the patch files a series carries: a Backport URL whose
 //! commit hash was cut off, which model review found on curl's
 //! CVE-2026-87865 backport and a fixed rule finds every time, and a CVE:
-//! tag that names none of the CVEs its file is named for.
+//! tag that names none of the CVEs its file is named for. And a recipe's
+//! PV that contradicts the version in its file name.
 
 use crate::finding::{Finding, Severity, Tool};
 use crate::series::{Patch, Series};
@@ -181,6 +182,45 @@ fn cve_tag_mismatch(file: &str, tags: &[&str]) -> Option<String> {
     )
 }
 
+/// The version a recipe's file name gives, as `2.10.70` in
+/// `python3-construct_2.10.70.bb`; none for `_git.bb` or no version.
+fn file_version(file: &str) -> Option<&str> {
+    let name = file.rsplit('/').next()?.strip_suffix(".bb")?;
+    let (_, version) = name.rsplit_once('_')?;
+    (version.starts_with(|c: char| c.is_ascii_digit())).then_some(version)
+}
+
+/// An added `PV = "..."` whose literal text, with `${...}` taken out,
+/// does not hold the version the file name gives: python3-construct_2.10.70.bb
+/// set PV = "1.0+git", so the package was built as version 1.0.
+// ponytail: plain = ?= ??= := only; PV:append and .= are left alone.
+fn pv_mismatch<'a>(file: &'a str, text: &str) -> Option<(&'a str, String)> {
+    let version = file_version(file)?;
+    let rest = text.trim_start().strip_prefix("PV")?.trim_start();
+    let value = ["??=", "?=", ":=", "="]
+        .iter()
+        .find_map(|op| rest.strip_prefix(op))?
+        .trim()
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    let mut literal = String::new();
+    let mut left = value;
+    while let Some(at) = left.find("${") {
+        literal.push_str(&left[..at]);
+        left = left[at..].split_once('}').map_or("", |(_, r)| r);
+    }
+    literal.push_str(left);
+    // The number only: xdebug_3.6.0alpha1.bb sets PV = "3.6.0~alpha1".
+    let number = version
+        .split(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()
+        .unwrap_or(version);
+    // A literal without a digit, as the "+git" of linux-yocto's
+    // "${LINUX_VERSION}+git", says nothing about the version.
+    (literal.contains(|c: char| c.is_ascii_digit()) && !literal.contains(number))
+        .then(|| (version, value.to_string()))
+}
+
 /// Findings for one patch, for a series that targets `release`.
 fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
     let text = String::from_utf8_lossy(&patch.decoded()).into_owned();
@@ -212,6 +252,21 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
                 line: Some(line.number),
                 message: format!(
                     "the Backport URL's commit hash has {hex} hexadecimal digits, not 40: it looks cut off"
+                ),
+            });
+        }
+        if line.change == Change::Added
+            && let Some((version, value)) = pv_mismatch(line.file, line.text)
+        {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.pv".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(line.file.to_string()),
+                line: Some(line.number),
+                message: format!(
+                    "PV is set to \"{value}\", but the file name gives version {version}; the package is built with the wrong version"
                 ),
             });
         }
@@ -313,7 +368,8 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
 }
 
 /// Lines over 200 characters, LIC_FILES_CHKSUM changes not explained in
-/// the commit message, added CVE_CHECK_IGNORE, and the carried patch files'
+/// the commit message, added CVE_CHECK_IGNORE, a PV the file name
+/// contradicts, and the carried patch files'
 /// Backport hashes, in every patch of a series that
 /// targets `release`, as oelint-adv names it.
 pub fn check(series: &Series, release: &str) -> Vec<Finding> {
@@ -342,6 +398,25 @@ mod tests {
             .iter()
             .map(|f| (f.check.as_str(), f.file.as_deref(), f.line))
             .collect()
+    }
+
+    #[test]
+    fn a_pv_that_contradicts_the_file_name_is_reported() {
+        let f = "recipes/python3-construct_2.10.70.bb";
+        // python3-construct, 2026, changed in v2.
+        assert!(pv_mismatch(f, r#"PV = "1.0+git""#).is_some());
+        assert!(pv_mismatch(f, r#"PV ?= "1.0""#).is_some());
+        assert!(pv_mismatch(f, r#"PV = "2.10.70+git""#).is_none());
+        assert!(pv_mismatch(f, r#"PV = "2.10.70+git${SRCPV}""#).is_none());
+        assert!(
+            pv_mismatch(f, r#"PV = "${PYPI_PV}""#).is_none(),
+            "nothing literal"
+        );
+        assert!(pv_mismatch(f, r#"PV:append = "+git""#).is_none());
+        assert!(pv_mismatch(f, r#"PVBASE = "1.0""#).is_none());
+        assert!(pv_mismatch("recipes/foo_git.bb", r#"PV = "1.0+git""#).is_none());
+        assert!(pv_mismatch("recipes/foo.bb", r#"PV = "1.0""#).is_none());
+        assert!(pv_mismatch("recipes/foo_1.0.bbappend", r#"PV = "2.0""#).is_none());
     }
 
     #[test]
