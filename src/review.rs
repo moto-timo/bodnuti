@@ -1986,6 +1986,29 @@ mod tests {
     }
 
     #[test]
+    fn a_prose_verdict_is_asked_once_for_json() {
+        let json_verdict = ok(
+            &json!({"verdict": "confirmed", "quote": "+DEPENDS += \"x\"", "reason": "r"})
+                .to_string(),
+        );
+        let (url, seen) = stub(vec![
+            ok("The question is whether this holds."),
+            json_verdict,
+        ]);
+        let mut r = Review::not_reviewed(2, "m", "");
+        r.findings.push(ModelFinding {
+            finding: layer1().remove(0),
+            category: "other".into(),
+            confidence: "high".into(),
+            evidence: String::new(),
+            votes: None,
+        });
+        let r = crate::verify::run(&client(&url), &ctx(), &[], None, None, r).unwrap();
+        assert_eq!(r.findings.len(), 1, "{:?}", r.dropped);
+        assert!(seen.lock().unwrap()[1].contains("JSON only, as before"));
+    }
+
+    #[test]
     fn an_answer_cut_off_while_reasoning_says_so() {
         let cut = json!({"choices": [{"message": {"content": null}, "finish_reason": "length"}]});
         let (url, _) = stub(vec![(200, cut.to_string()), (200, cut.to_string())]);

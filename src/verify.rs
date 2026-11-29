@@ -233,12 +233,12 @@ fn check(
         let reply = match client.chat_as(&msgs, offer, "verdict", &answer) {
             // Without tools on the last turns a model may answer with
             // nothing at all (Qwen3.8 reaching for a tool it no longer
-            // has); ask for the verdict once, plainly.
+            // has); ask for the verdict once, plainly, as for prose.
             Err(CallError::Failed(e)) if offer.is_none() && !nudged && e == NO_MESSAGE => {
                 nudged = true;
                 if let Some(list) = msgs.as_array_mut() {
                     list.push(json!({"role": "user", "content":
-                        "No more tools. Give your verdict now, JSON only, as before."}));
+                        "Give your verdict now, JSON only, as before."}));
                 }
                 continue;
             }
@@ -270,13 +270,23 @@ fn check(
             }
             continue;
         }
-        let mut v = parse(&reply.content).ok_or_else(|| {
+        let Some(mut v) = parse(&reply.content) else {
+            // Prose instead of the verdict (Qwen3.8 after layer 4's
+            // finding): ask once for the JSON, as for an empty answer.
+            if !nudged && turn <= TURNS {
+                nudged = true;
+                let list = msgs.as_array_mut().expect("messages are a list");
+                list.push(json!({"role": "assistant", "content": reply.content}));
+                list.push(json!({"role": "user", "content":
+                    "Give your verdict now, JSON only, as before."}));
+                continue;
+            }
             // Its start, to see what the model wrote instead.
-            CallError::Failed(format!(
+            return Err(CallError::Failed(format!(
                 "the verdict did not match the schema: {}",
                 cut(&reply.content, 200)
-            ))
-        })?;
+            )));
+        };
         // A confirmation must quote what it rests on, from the request or a
         // tool. One miss may be a misquote: ask once more before refuting.
         if v.verdict == "confirmed" && (squash(&v.quote).len() < 4 || !seen(&msgs, &v.quote)) {
