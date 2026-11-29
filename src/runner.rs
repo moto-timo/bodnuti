@@ -280,7 +280,13 @@ impl Runner<'_> {
         {
             crate::escalate::release(&clone, old);
         }
-        for ctx in context {
+        // Model review only for the branches it is meant for, if listed.
+        let wanted = self
+            .config
+            .review
+            .as_ref()
+            .is_some_and(|r| r.branches.is_empty() || r.branches.contains(&branch));
+        for ctx in context.into_iter().filter(|_| wanted) {
             let queued = crate::review::Queued {
                 list: list.to_string(),
                 root: root.clone(),

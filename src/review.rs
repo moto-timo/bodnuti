@@ -95,6 +95,10 @@ pub struct ReviewConfig {
     /// (designs/PHASE4.md §7.1, §7.2). Empty: no tools.
     #[serde(default = "default_tools")]
     pub tools: Vec<String>,
+    /// The branches whose series model review queues, such as `["master"]`;
+    /// empty: every branch. Series for other branches get the checks only.
+    #[serde(default)]
+    pub branches: Vec<String>,
     /// How many times layer 3 asks, and the check pass asks about each
     /// finding: layer 3's findings are merged, and the check pass shows a
     /// finding only when most of its answers confirm it. A model sampled
@@ -147,6 +151,7 @@ impl ReviewConfig {
             temperature: None,
             system_prefix: None,
             tools: default_tools(),
+            branches: Vec::new(),
             samples: default_samples(),
             questions: false,
             min_confidence: default_min_confidence(),
