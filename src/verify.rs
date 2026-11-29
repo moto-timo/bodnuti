@@ -16,7 +16,7 @@ use crate::finding::Finding;
 use crate::review::{CallError, Client, ModelFinding, NO_MESSAGE, Review, fit, lines_in, messages};
 
 /// Tool turns before the model must give its verdict.
-const TURNS: usize = 3;
+const TURNS: usize = 5;
 
 #[derive(Debug, Deserialize)]
 struct Verdict {
