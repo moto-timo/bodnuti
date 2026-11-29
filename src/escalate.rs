@@ -362,6 +362,12 @@ pub fn escalate(
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or(Value::Null);
             let out = tools.call(name, &args);
+            // Which tool with what, cut: arguments come from the model.
+            eprintln!(
+                "review: tool {} {}",
+                cut(name, 40),
+                cut(&args.to_string(), 200)
+            );
             list.push(json!({"role": "tool", "tool_call_id": call["id"],
                              "content": untrusted(&cut(name, 40).replace(['"', '<', '>'], "_"), &out)}));
         }
