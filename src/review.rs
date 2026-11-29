@@ -249,31 +249,9 @@ would need to see a file that is not in the request to be sure, use
 \"medium\" or \"low\".
 
 BitBake and OE-Core facts that reviewers often get wrong:
-- bb.utils.contains(var, \"a b\", t, f, d) returns t only when every word
-  is set; it is the normal way to require several features.
-- PACKAGES =+ \"x\" puts x first, so x claims its files before ${PN} does.
-- bitbake.conf and the core configuration always set variables such as
-  SOURCE_DATE_EPOCH, TUNE_PKGARCH, DEPLOY_DIR_IMAGE and WORKDIR; do not
-  report them as possibly unset.
-- do_deploy installs into ${DEPLOYDIR}; deploy.bbclass copies that into
-  ${DEPLOY_DIR_IMAGE}.
-- Before reporting a missing build dependency, check DEPENDS, the
-  inherited classes and PACKAGECONFIG in the request; classes add many.
-- oe-selftest removes the test_recipe.inc and selftest.inc files a test
-  writes.
-- In OE, HOST is the machine the recipe's output runs on: RUST_HOST_SYS
-  is the target triple for a target recipe, and cargo builds with
-  --target ${RUST_HOST_SYS}.
-- In a backported patch file, the From line carries the hash of the
-  local cherry-pick, so it differs from the upstream commit that
-  Upstream-Status names; that is normal.
-- BitBake tracks functions of oe.* modules named in vardeps, such as
-  oe.utils.foo, like variables.
-- A layer's master branch builds against OE-Core and BitBake master;
-  the cover letter or the series may say which change a patch needs.
-- A patch that refreshes an existing patch file (a version upgrade) is
-  not the place to report what that file already lacked.
-
+",
+    include_str!("../plugins/bodnuti/skills/yocto-review-rules/facts.md"),
+    "
 Answer with JSON only, matching this schema:
 "
 );
