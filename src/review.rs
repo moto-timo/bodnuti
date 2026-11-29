@@ -1175,9 +1175,13 @@ fn validate(
             continue;
         }
         if !quoted(&f.evidence, ctx) {
+            // The quote and the finding too, to see whether the model
+            // misquoted or quoted what the request does not hold.
             dropped.push(format!(
-                "evidence not in request: {path}:{}",
-                line.unwrap_or(0)
+                "evidence not in request: {path}:{}: {}; the finding: {}",
+                line.unwrap_or(0),
+                crate::escalate::cut(&f.evidence, 300),
+                crate::escalate::cut(&f.message, 300)
             ));
             continue;
         }
