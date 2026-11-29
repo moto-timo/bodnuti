@@ -38,9 +38,7 @@ conflicting knobs.
 
 - **Severity:** warning
 - **Trigger:** a new or changed `PACKAGECONFIG[x]` whose first or second
-  field is empty while the build system has the matching opposite option
-  (`--with-x` / `--without-x`, `--enable-x` / `--disable-x`,
-  `-Dx=enabled` / `-Dx=disabled`, `-DWITH_X=ON` / `OFF`).
+  field is empty.
 - **Problem:** with one side empty, the build system auto-detects. A
   feature can be quietly enabled because a dependency happens to be in the
   sysroot, and an upstream removal of the option goes unnoticed.
