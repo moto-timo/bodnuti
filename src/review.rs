@@ -1711,7 +1711,11 @@ fn drain(
             }
         };
         store.save(&q, &result)?;
-        std::fs::remove_file(path)?;
+        // Gone already (an operator moved it, another run took it): done.
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            r => r?,
+        }
         reviewed += 1;
     }
     println!(
