@@ -14,7 +14,7 @@ timeout_seconds = 3600
 endpoint = "http://localhost:11434/v1"
 model = "bodnuti-qwen3.8-27b-48k-text"
 verify = true
-upstream = true
+tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]
 context_tokens = 49152
 max_tokens = 16000
 timeout_seconds = 3600
@@ -22,7 +22,7 @@ timeout_seconds = 3600
 [review.escalate]
 endpoint = "http://localhost:11434/v1"
 model = "bodnuti-qwen3.8-27b-64k-text"
-upstream = true
+tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]
 # Qwen3.8 reads its reasoning level from this line; Ollama writes none.
 system_prefix = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer."
 context_tokens = 65536

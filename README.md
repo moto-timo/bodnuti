@@ -79,8 +79,10 @@ Ready-made settings for whole setups, endpoint, model and parameters,
 are in [`config/review/`](config/review/): Qwen3.8 on your own GPU
 (`qwen3.8-local.toml`, with layer 4 at xhigh in
 `qwen3.8-local-escalate.toml`, and the Modelfile) and GLM-5.3 hosted
-(`glm-hosted.toml`). Pick one with `--review-config`; `upstream = true`
-in a profile lets the check pass fetch recipes' upstream source.
+(`glm-hosted.toml`). Pick one with `--review-config`. `tools` in a profile lists the
+check pass's and layer 4's read-only tools one by one, by default
+`grep`, `show` and `log`; `upstream_grep` and `upstream_show` fetch a
+recipe's upstream source over the network.
 
 Or a model of your own, which sends no key:
 

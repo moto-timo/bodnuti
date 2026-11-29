@@ -116,14 +116,12 @@ pub fn release(repo: &Path, commit: &str) {
     }
 }
 
+/// Every tool, by the name a config's `tools` lists it.
+pub(crate) const TOOLS: &[&str] = &["grep", "show", "log", "upstream_grep", "upstream_show"];
+
 /// The tools as the prompts of the check pass and layer 4 name them.
-pub(crate) fn tools_text(upstream: bool) -> &'static str {
-    if upstream {
-        "the read-only tools grep, show and log on the tree after the patch, and \
-         upstream_grep and upstream_show on a recipe's upstream source at its version"
-    } else {
-        "the read-only tools grep, show and log on the tree after the patch"
-    }
+pub(crate) fn tools_text(on: &[String]) -> String {
+    format!("the read-only tools {}", on.join(", "))
 }
 
 /// The read-only tools, on one commit of one clone.
@@ -133,16 +131,15 @@ pub struct Tools<'a> {
 }
 
 impl Tools<'_> {
-    /// The tools offered; the upstream ones only with `upstream`, as they
-    /// reach the network.
-    pub(crate) fn schema(upstream: bool) -> Value {
+    /// The tools offered: those `on` names.
+    pub(crate) fn schema(on: &[String]) -> Value {
         let tool = |name: &str, about: &str, params: Value, required: &[&str]| {
             json!({"type": "function", "function": {
                 "name": name, "description": about,
                 "parameters": {"type": "object", "properties": params, "required": required},
             }})
         };
-        let mut all = json!([
+        let all = [
             tool(
                 "grep",
                 "Whole-word search for a fixed string in the tree after the patch; at most 50 hits.",
@@ -161,12 +158,6 @@ impl Tools<'_> {
                 json!({"path": {"type": "string"}}),
                 &["path"],
             ),
-        ]);
-        if !upstream {
-            return all;
-        }
-        let list = all.as_array_mut().expect("a list");
-        list.extend([
             tool(
                 "upstream_grep",
                 "Whole-word search for a fixed string in the upstream source of a recipe (a .bb path in the tree), at its version; at most 50 hits.",
@@ -179,12 +170,13 @@ impl Tools<'_> {
                 json!({"recipe": {"type": "string"}, "path": {"type": "string"}}),
                 &["recipe", "path"],
             ),
-        ]);
-        all
+        ];
+        let on = |t: &Value| on.iter().any(|n| t["function"]["name"] == n.as_str());
+        Value::Array(all.into_iter().filter(on).collect())
     }
 
     /// The tool's output, or why it gave none. Arguments are untrusted.
-    pub(crate) fn call(&self, name: &str, args: &Value, upstream: bool) -> String {
+    pub(crate) fn call(&self, name: &str, args: &Value, on: &[String]) -> String {
         // Which tool with what, cut: the arguments come from the model.
         eprintln!(
             "review: tool {} {}",
@@ -192,11 +184,14 @@ impl Tools<'_> {
             cut(&args.to_string(), 200)
         );
         let text = |k: &str| args[k].as_str().unwrap_or("");
+        if !on.iter().any(|n| n == name) {
+            return format!("no tool named {:?}", cut(name, 40));
+        }
         match name {
             "grep" => self.grep(text("pattern")),
             "show" => self.show(text("path"), args["before"].as_bool().unwrap_or(false)),
             "log" => self.log(text("path")),
-            "upstream_grep" | "upstream_show" if upstream => {
+            "upstream_grep" | "upstream_show" => {
                 match crate::upstream::tree(self.repo, self.commit, text("recipe")) {
                     Ok(tree) if name == "upstream_grep" => self.grep_in(&tree, text("pattern")),
                     Ok(tree) => match blob(self.repo, &tree, text("path")) {
@@ -347,16 +342,16 @@ pub fn escalate(
         } else {
             leads.join("\n")
         },
-        tools_text(client.upstream)
+        tools_text(&client.tools)
     );
     if let Some(list) = msgs.as_array_mut() {
         list.push(json!({"role": "user", "content": note}));
     }
-    let schema = Tools::schema(client.upstream);
+    let schema = Tools::schema(&client.tools);
     let (mut prompt_tokens, mut completion_tokens) = (0, 0);
     for turn in 0..=TURNS {
         // The last turn offers no tools, so the model must answer.
-        let offer = (turn < TURNS).then_some(&schema);
+        let offer = (turn < TURNS && !client.tools.is_empty()).then_some(&schema);
         let reply = client.chat_with(&msgs, offer)?;
         prompt_tokens += reply.prompt_tokens;
         completion_tokens += reply.completion_tokens;
@@ -385,7 +380,7 @@ pub fn escalate(
                 .as_str()
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or(Value::Null);
-            let out = tools.call(name, &args, client.upstream);
+            let out = tools.call(name, &args, &client.tools);
             list.push(json!({"role": "tool", "tool_call_id": call["id"],
                              "content": untrusted(&cut(name, 40).replace(['"', '<', '>'], "_"), &out)}));
         }
@@ -445,13 +440,18 @@ mod tests {
         assert_eq!(t.show("../../etc/passwd", false), "no such file");
         assert_eq!(t.log("meta/classes/a.bbclass").lines().count(), 2);
         assert!(t.log("/etc/passwd").starts_with("the path"));
-        assert!(t.call("rm", &Value::Null, false).starts_with("no tool"));
+        let local = ["grep", "show", "log"].map(String::from);
+        assert!(t.call("rm", &Value::Null, &local).starts_with("no tool"));
         let off = t.call(
             "upstream_show",
             &serde_json::json!({"recipe": "x_1.bb"}),
-            false,
+            &local,
         );
-        assert!(off.starts_with("no tool"), "upstream is off: {off}");
+        assert!(off.starts_with("no tool"), "not listed: {off}");
+        let offered = |on: &[String]| Tools::schema(on).as_array().unwrap().len();
+        assert_eq!(offered(&local), 3);
+        let all: Vec<String> = TOOLS.iter().map(|t| t.to_string()).collect();
+        assert_eq!(offered(&all), 5);
     }
 
     #[test]
