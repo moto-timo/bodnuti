@@ -621,6 +621,10 @@ $EDITOR ~/.config/bodnuti/review.key
 ```
 
 The worker needs outbound 443 to `api.friendli.ai` (table at the top).
+With `verify = true` the check pass may also read a recipe's upstream
+source: the poll process, not the container, then fetches the tarball or
+git commit the recipe names, from hosts the layer already uses, over
+http or https, and keeps it in the clone under `refs/bodnuti/upstream/`.
 Patches wait in `state/review/queue/`; results go to
 `state/review/<list>/<root>/<patch>.json`. An HTTP 429 leaves the rest
 queued for the next run; a patch that waits more than three days is

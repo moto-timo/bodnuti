@@ -101,7 +101,7 @@ flowchart TD
     val{"Validation<br/>file and line in the request?<br/>evidence quoted word for word?<br/>confidence, not a layer-1 repeat?"} -->|kept| check
     val -->|dropped| log[("dropped, with the reason")]
     val -->|kept, verify off| report
-    check{"Check pass (verify = true)<br/>review rules,<br/>read-only git grep/show/log"} -->|confirmed with a quote| report
+    check{"Check pass (verify = true)<br/>review rules,<br/>read-only git grep/show/log,<br/>upstream source"} -->|confirmed with a quote| report
     check -->|refuted| log
     l3 -.->|risky patch or low confidence| l4["Layer 4: escalation (draft)<br/>larger model with read-only git tools"]
     l4 -.-> val
@@ -121,12 +121,15 @@ flowchart TD
   with the rules in the request, local models checked patch headers field
   by field and stopped reading the code.
 - **The check pass** (`verify = true`) asks the model once more about each
-  finding, with the review rules and read-only git tools on the tree after
-  the patch. A finding is shown only when the model confirms it with a line
-  it quotes from the patch, its context or a tool's output.
+  finding, with the review rules and read-only tools: git on the tree after
+  the patch, and the upstream source of a recipe at its version, which
+  bodnuti fetches from the recipe's own SRC_URI and checksum. A finding is
+  shown only when the model confirms it with a line it quotes from the
+  patch, its context or a tool's output.
 - **Layer 4** (`escalation_model`) sends risky patches to a larger model
-  with the review rules and the same tools. It is a draft and not yet
-  measured.
+  with the review rules and the same tools. It is a draft; on eight logic
+  patches it found nothing the check pass had not
+  ([`designs/PHASE4.md`](designs/PHASE4.md) §0.1).
 - **The review rules** are Markdown files condensed from maintainers'
   inline review on the lists, built into bodnuti; a `rules/` directory in
   `guides` replaces them. The same files are the Claude Code skill
@@ -172,17 +175,19 @@ Any OpenAI-compatible server works; these steps use
    guides = "~/sashiko/projects/yoctoproject/prompts"
    docs = "~/docs-index.json"
    verify = true
-   samples = 3
    context_tokens = 24576   # the num_ctx of the Modelfile
    reasoning_effort = "medium"
    max_tokens = 12000
    ```
 
    Leave `temperature` unset: the model's own setting applies, and
-   reasoning models loop under greedy decoding (temperature 0). A local
-   server does not answer the same request the same way twice, so
-   `samples = 3` asks three times, merges the findings and lets the check
-   pass decide each by majority. `context_tokens` must match the server:
+   reasoning models loop under greedy decoding (temperature 0). One pass
+   is the default; where a model's verdicts on the same finding split
+   between runs, the cause so far was a rule, missing knowledge or a
+   failed answer, so `samples` (several passes, the check pass deciding
+   by majority) is for measuring, not a fix. Qwen3.8 reads its reasoning
+   level from a line before the system prompt, which Ollama does not
+   write: set it with `system_prefix`. `context_tokens` must match the server:
    bodnuti leaves out the context a request needs least until it fits
    with room for `max_tokens`. If a reasoning loop still uses up
    `max_tokens`, bodnuti asks once more at `retry_effort` (default
