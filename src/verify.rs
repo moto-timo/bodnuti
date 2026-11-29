@@ -275,8 +275,13 @@ fn check(
             }
             continue;
         }
-        let mut v = parse(&reply.content)
-            .ok_or_else(|| CallError::Failed("the verdict did not match the schema".into()))?;
+        let mut v = parse(&reply.content).ok_or_else(|| {
+            // Its start, to see what the model wrote instead.
+            CallError::Failed(format!(
+                "the verdict did not match the schema: {}",
+                cut(&reply.content, 200)
+            ))
+        })?;
         // A confirmation must quote what it rests on, from the request or a
         // tool. One miss may be a misquote: ask once more before refuting.
         if v.verdict == "confirmed" && (squash(&v.quote).len() < 4 || !seen(&msgs, &v.quote)) {
