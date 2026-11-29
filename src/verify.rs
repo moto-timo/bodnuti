@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::context::PatchContext;
 use crate::escalate::{Tools, cut, untrusted};
 use crate::finding::Finding;
-use crate::review::{CallError, Client, ModelFinding, Review, fit, lines_in, messages};
+use crate::review::{CallError, Client, ModelFinding, NO_MESSAGE, Review, fit, lines_in, messages};
 
 /// Tool turns before the model must give its verdict.
 const TURNS: usize = 3;
@@ -224,10 +224,24 @@ fn check(
     let answer = verdict_schema();
     let (mut prompt, mut completion) = (0, 0);
     let mut requoted = false;
+    let mut nudged = false;
     for turn in 0..=TURNS + 1 {
         let offer = tools.filter(|_| turn < TURNS).map(|_| &schema);
         let start = std::time::Instant::now();
-        let reply = client.chat_as(&msgs, offer, "verdict", &answer)?;
+        let reply = match client.chat_as(&msgs, offer, "verdict", &answer) {
+            // Without tools on the last turns a model may answer with
+            // nothing at all (Qwen3.8 reaching for a tool it no longer
+            // has); ask for the verdict once, plainly.
+            Err(CallError::Failed(e)) if offer.is_none() && !nudged && e == NO_MESSAGE => {
+                nudged = true;
+                if let Some(list) = msgs.as_array_mut() {
+                    list.push(json!({"role": "user", "content":
+                        "No more tools. Give your verdict now, JSON only, as before."}));
+                }
+                continue;
+            }
+            r => r?,
+        };
         prompt += reply.prompt_tokens;
         completion += reply.completion_tokens;
         eprintln!(

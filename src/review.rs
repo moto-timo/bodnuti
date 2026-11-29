@@ -663,6 +663,9 @@ impl Client {
 const CUT: &str =
     "the answer was cut at max_tokens before any content; try a lower reasoning_effort";
 
+/// An answer with neither text nor a tool call, not cut by max_tokens.
+pub(crate) const NO_MESSAGE: &str = "no message in the answer";
+
 fn reply(text: &str) -> Result<Reply, String> {
     let data: Value =
         serde_json::from_str(text).map_err(|_| "the answer is not JSON".to_string())?;
@@ -676,7 +679,7 @@ fn reply(text: &str) -> Result<Reply, String> {
         return Err(if choice["finish_reason"] == "length" {
             CUT.into()
         } else {
-            "no message in the answer".into()
+            NO_MESSAGE.into()
         });
     }
     Ok(Reply {
