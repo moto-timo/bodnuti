@@ -62,3 +62,18 @@ here, since `/bin/sh` on the target is often BusyBox ash.
 - **Evidence:**
   - "This hard-coded "0.2.5" version will most likely *not* be updated on future upgrades." — libyaml: add ptest support (2025-11)
   - "Also run-ptest should not hardcode the list of tests" — libsdl2: tests package and ptest support (2025-08)
+
+## TS4. Not a defect: the kernel's uevent carries `PARTNAME`
+
+- **Not a defect:** a udev rule or initramfs script that matches a
+  partition's name (`PARTLABEL=` on the kernel command line) against the
+  udev property `PARTNAME`.
+- **Why:** the kernel adds `PARTN` and `PARTNAME` (the GPT partition
+  name) to a partition's uevent itself (`part_uevent()` in
+  `block/partitions/core.c`), so they exist without udev's blkid builtin
+  and before it runs; `ID_PART_ENTRY_NAME` is blkid's copy of the same.
+- **Report only when:** the code relies on `ID_PART_ENTRY_NAME`,
+  `ID_FS_*` or another blkid property where blkid does not run.
+- Seen as a false finding: initramfs-framework's root-only udev trigger
+  "should match PARTLABEL or ID_PART_ENTRY_NAME, not PARTNAME" (2026
+  replay); GLM-5.3 confirmed it in 4 of 10 votes.
