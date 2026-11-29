@@ -296,6 +296,32 @@ which tags contain it.
 Measured on the replay's two class 5 cases, then on every backport of
 a month of the lists, counting fetch failures and time per patch.
 
+### 7.1 Upstream source for the recipe (built)
+
+The check pass's votes on orc's hotdoc knob refuted a true finding by
+asserting that upstream has no meson option for it; nothing in the
+request could show either way. Class 4 (code in the upstream project)
+needs the same source.
+
+Two more read-only tools, `upstream_grep` and `upstream_show`, take a
+recipe of the tree after the patch and read its upstream source at
+the recipe's version. bodnuti, not the model, gets that source, from
+the recipe, which is untrusted like the mail:
+
+- The first `SRC_URI` entry, with `${PV}`, `${BPN}`, `${PN}` and
+  `${BP}` from the file name and nothing else expanded: a tarball over
+  http or https with `SRC_URI[sha256sum]`, or git with a 40-digit
+  `SRCREV`. Anything else has no upstream source.
+- The host must already appear in a `SRC_URI` of the layer before the
+  patch, so a patch cannot point bodnuti at a new host; no IP literals.
+- A tarball is fetched with curl (http and https only, at most 200 MB,
+  five minutes), checked against the sha256, unpacked by tar into a
+  temporary directory and stored as a git tree in the clone under
+  `refs/bodnuti/upstream/`; git stores symlinks as text, so no tool
+  follows one. A git source is fetched by its commit, `--depth 1`.
+- The tools then read that tree as `grep` and `show` read the patched
+  one: fixed strings, the same caps.
+
 ## 8. Smaller requests
 
 A request is mostly context, not patch. The kernel SPDX patch of the

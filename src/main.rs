@@ -26,6 +26,7 @@ mod ruff;
 mod runner;
 mod shell;
 mod srcuri;
+mod upstream;
 mod verify;
 mod watch;
 mod workspace;
