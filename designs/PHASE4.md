@@ -427,6 +427,62 @@ logic patches and the 13 patches of the clean retest: no defect found today may 
 the tokens are reported next to it. The Claude plugin is unaffected:
 Claude reads what it needs.
 
+## 10. Final values from BitBake (draft)
+
+Many false findings guessed a value BitBake computes: x265's `S`, a
+PACKAGECONFIG that is empty or not, what HOST_CC_ARCH is in a native
+build, whether a variable reaches a task. The model reads assignments
+and has to expand them in its head; BitBake can say.
+
+What layer 2 adds, in the check container, with no model and no
+network:
+
+- For each recipe the patch touches, parsed before and after the patch,
+  for the target and for each BBCLASSEXTEND variant (native,
+  nativesdk): the final value of every variable the diff assigns or
+  reads (`changed_names()`), and of PACKAGECONFIG, DEPENDS, PACKAGES,
+  S and LICENSE. For a class or an include, the same for up to three
+  recipes that inherit or require it, found with `git grep`.
+- One context item, "bitbake", with each value that differs between
+  before and after or between variants, and the others once. Cut like
+  every item, and marked untrusted: the values come from the patch.
+- A recipe that no longer parses is a layer 1 finding of its own,
+  `bodnuti.bitbake.parse`, with BitBake's first error line: a check,
+  not a model's guess.
+
+How: BitBake's tinfoil, configuration only (`prepare(config_only=True)`)
+and then `parse_recipe_file()` per recipe, so no other recipe is
+parsed. A build directory in the container's tmpfs; bblayers holds
+OE-Core's meta, the patched layer and the layers it depends on
+(LAYERDEPENDS, from the cache); local.conf sets MACHINE = "qemux86-64",
+BB_NO_NETWORK = "1" and removes sanity. "After" is the worktree the
+check already applied the series in (`workspace.rs`); "before" is a
+second worktree at the base. The BitBake clone is mounted read-only at
+/bitbake, as OE-Core is at /oecore. Measured on the host with OE-Core
+762c4cfa7c and BitBake 0861e6e5b: 1.1 to 1.4 s for the configuration,
+0.1 s a recipe, the target and native variant of zlib included.
+
+Security: parsing runs the patch's Python (anonymous functions,
+`${@...}`), where today nothing from a patch runs. It runs where the
+checks already run: `--network none`, no secret mounted (the review key
+stays with the watcher, outside the container), every other mount
+read-only, as a non-root user, with a timeout of 120 s, and memory and
+process limits on the container. Its output goes only into the request,
+as untrusted text like the mail.
+
+Not in scope: building (the AutoBuilder builds what is staged, §6.1),
+other machines or distros, a whole-world parse.
+
+The AutoBuilder joins later in two places: a failure bodnuti pins on a
+series confirms a model finding in that recipe (`outcomes.rs`, §6.1),
+and starts layer 4 for the series with the failing lines of the build
+log, so the review can point the author at the line that broke.
+
+Measured on the judge set and the replays: the false findings that
+guessed a value (x265's `S`, the kernel's `deploydir`) must be refuted
+or not raised, clang and orc must stay, and the time a patch must not
+grow by more than a few seconds.
+
 ## 9. Questions
 
 1. Are classes 1 to 4 the right questions, or should the message
