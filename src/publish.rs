@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Tool};
 use crate::lore;
 use crate::report::{Report, location, numbered, tool_name};
 use crate::review::{self, Explanation, Review};
@@ -1310,8 +1310,13 @@ fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt
         out,
         "<span class=\"badge\">{}</span> <span class=\"tool\">{}</span> <code class=\"check\">{}</code>",
         escape(badge),
-        tool_name(f.tool),
-        escape(&f.check)
+        // "model" and the kind of defect, not "llm llm.message".
+        if f.tool == Tool::Llm {
+            "model".to_string()
+        } else {
+            tool_name(f.tool)
+        },
+        escape(f.check.strip_prefix("llm.").unwrap_or(&f.check))
     );
     if let Some(place) = location(f) {
         let _ = write!(out, " <span class=\"where\">{}</span>", escape(&place));
@@ -1341,7 +1346,6 @@ fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::finding::Tool;
     use crate::series::{Patch, Series};
     use crate::track::Tracked;
     use crate::watch::Landed;
@@ -1480,7 +1484,12 @@ mod tests {
         assert!(html.contains("not checked by a person"), "{html}");
         assert!(html.contains("warning, high confidence"), "{html}");
         assert!(!html.contains("check pass"), "{html}");
-        assert!(html.contains("<span class=\"tool\">llm</span>"), "{html}");
+        assert!(
+            html.contains(
+                "<span class=\"tool\">model</span> <code class=\"check\">dependency</code>"
+            ),
+            "{html}"
+        );
         let mut confirmed = model_review(review::Outcome::Reviewed);
         confirmed.findings[0].votes = Some([1, 1]);
         let html = model_review_html(&r, &confirmed);
