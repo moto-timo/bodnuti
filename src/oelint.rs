@@ -42,6 +42,8 @@ const STYLE: &[&str] = &[
     // An empty PACKAGECONFIG side is a defect only where upstream has an
     // option for it; the model judges that with upstream's build files.
     "bodnuti.packageconfig-auto",
+    // Accepted with a reason in the commit, which oelint does not see.
+    "bodnuti.conditional-patch",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -352,6 +354,12 @@ mod tests {
              ANY_OF_DISTRO_FEATURES = \"x11 wayland\"\n\
              PACKAGECONFIG[hotdoc] = \"-Dhotdoc=enabled,,hotdoc-native\"\n",
         );
+        write(
+            "recipes/p/p_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"GPLv2\"\ninherit pythonnative\n\
+             PACKAGECONFIG = \"a\"\nPACKAGECONFIG:append:class-target = \" d\"\n\
+             DEPENDS:remove = \"zlib\"\nSRC_URI:append:libc-musl = \" file://musl.patch\"\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -363,6 +371,7 @@ mod tests {
                     "recipes/b/boardid_1.15.0.bb".into(),
                     "recipes/c/python3-construct_2.10.70.bb".into(),
                     "recipes/g/gst_1.0.bb".into(),
+                    "recipes/p/p_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -394,6 +403,15 @@ mod tests {
                 "bodnuti.features-check",
                 "bodnuti.github-archive",
                 "bodnuti.packageconfig-auto"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/p/p_1.0.bb"),
+            [
+                "bodnuti.conditional-patch",
+                "bodnuti.license-spdx",
+                "bodnuti.overridable-defaults",
+                "bodnuti.python2"
             ]
         );
         assert!(is_style("bodnuti.git-tag"));

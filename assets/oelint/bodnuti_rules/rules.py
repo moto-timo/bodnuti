@@ -200,3 +200,101 @@ class GithubArchive(Rule):
             if any(re.match(r"https?://github\.com/[^/]+/[^/]+/archive/", u) for u in i.get_items()):
                 res += self.finding(i.Origin, i.InFileLine)
         return res
+
+
+# Old license names OE-Core no longer accepts, and their SPDX identifiers.
+OLD_LICENSES = {
+    "GPLv2": "GPL-2.0-only or GPL-2.0-or-later", "GPLv2+": "GPL-2.0-or-later",
+    "GPLv3": "GPL-3.0-only or GPL-3.0-or-later", "GPLv3+": "GPL-3.0-or-later",
+    "LGPLv2": "LGPL-2.0-only", "LGPLv2+": "LGPL-2.0-or-later",
+    "LGPLv2.1": "LGPL-2.1-only or LGPL-2.1-or-later", "LGPLv2.1+": "LGPL-2.1-or-later",
+    "LGPLv3": "LGPL-3.0-only", "LGPLv3+": "LGPL-3.0-or-later",
+    "BSD": "BSD-2-Clause or BSD-3-Clause", "Apache-2": "Apache-2.0",
+    "BSD-0-Clause": "0BSD",
+}
+
+
+class LicenseNotSpdx(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.license-spdx", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="LICENSE names {OLD}, which is no SPDX identifier: use {NEW}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="LICENSE"):
+            for word in re.split(r"[\s&|()]+", i.VarValueStripped):
+                if word in OLD_LICENSES:
+                    res += self.finding(i.Origin, i.InFileLine,
+                                        self.Msg.replace("{OLD}", word).replace("{NEW}", OLD_LICENSES[word]))
+        return res
+
+
+class PythonTwo(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.python2", severity="error",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{WHAT} is Python 2, which OE-Core no longer has: use {NEW}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Inherit.CLASSIFIER):
+            if "pythonnative" in i.get_items():
+                res += self.finding(i.Origin, i.InFileLine,
+                                    self.Msg.replace("{WHAT}", "inherit pythonnative").replace("{NEW}", "python3native"))
+        for var in ("DEPENDS", "RDEPENDS"):
+            for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                       attribute=Variable.ATTR_VAR, attributeValue=var):
+                for word in i.VarValueStripped.split():
+                    if word in ("python", "python-native"):
+                        res += self.finding(i.Origin, i.InFileLine,
+                                            self.Msg.replace("{WHAT}", word).replace("{NEW}", word.replace("python", "python3")))
+        return res
+
+
+class RecipeDefaultsNotOverridable(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.overridable-defaults", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="{WHAT} in a recipe cannot be overridden from a distro or local.conf: {FIX}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER):
+            # Only the recipe and its includes: classes and configuration
+            # are where :remove and :append belong.
+            if i.Origin.endswith((".bbappend", ".conf", ".bbclass")):
+                continue
+            subs = i.SubItems
+            per_class = any(s.startswith("class-") for s in subs)
+            # VAR:remove is common in merged recipes (18 of 150 sampled),
+            # so only the PACKAGECONFIG defaults are checked.
+            if i.VarName == "PACKAGECONFIG" and not per_class and (
+                    (not subs and i.VarOp.strip() in ("=", "+=", "=+", ".=", "=."))
+                    or subs == ["append"] or subs == ["prepend"]):
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace(
+                    "{WHAT}", f"PACKAGECONFIG {i.VarOp.strip() if not subs else ':' + subs[0]}").replace(
+                    "{FIX}", 'set the defaults with PACKAGECONFIG ??= "..."'))
+        return res
+
+
+class ConditionalPatch(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.conditional-patch", severity="info",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="a patch is applied only under {WHEN}: the source then differs between configurations; apply it always unless the commit says why not")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            patch = re.search(r"file://\S+\.(patch|diff)\b", i.VarValue)
+            if not patch:
+                continue
+            cond = [s for s in i.SubItems if s not in ("append", "prepend")]
+            if cond:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHEN}", ":" + ":".join(cond)))
+            elif "bb.utils.contains" in i.VarValue or "bb.utils.filter" in i.VarValue:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHEN}", "a condition"))
+        return res

@@ -10,30 +10,6 @@ A `PACKAGECONFIG[name]` entry has up to six comma-separated fields, in this
 order: enable option, disable option, `DEPENDS`, `RDEPENDS`, `RRECOMMENDS`,
 conflicting knobs.
 
-### PKGCFG-1 Recipe defaults must stay overridable
-
-- **Severity:** warning
-- **Trigger:** in a `.bb` or `.inc` (not a `.bbappend`, distro or local
-  config): `PACKAGECONFIG = "..."`, `PACKAGECONFIG += "..."`,
-  `PACKAGECONFIG:append = "..."` used to set the recipe's own defaults, or
-  any `VAR:remove = "..."` added to a recipe or OE-Core class.
-- **Problem:** users, distros and bbappends change defaults by assigning
-  `PACKAGECONFIG`. A hard `=` or `:append` in the recipe makes a feature hard
-  to switch off, and `:remove` cannot be undone by any later assignment.
-- **Fix:** set defaults with `PACKAGECONFIG ??= "..."`. Instead of removing
-  a word, avoid adding it (build the value conditionally).
-- **Do not report when:** the line is in a `.bbappend`, distro, machine or
-  local configuration (that is where `:append`/`:remove` belong); or it is
-  `PACKAGECONFIG:append:class-target = " ..."` / `:class-native` adding
-  per-class defaults on top of a `??=` default, which maintainers accept.
-- **Evidence:**
-  - "Never use PACKAGECONFIG_append in a recipe as then they can't easily be
-    disabled." (apr-util: add ldap crypto and sqlite3 to PACKAGECONFIG,
-    2016-01)
-  - "Remove is generally a bad idea as its very hard to counteract."
-    (qemu-system-native: disable options not included in extended tarball,
-    2020-03)
-
 ### PKGCFG-2 Each knob passes both an enable and a disable option
 
 - **Severity:** warning

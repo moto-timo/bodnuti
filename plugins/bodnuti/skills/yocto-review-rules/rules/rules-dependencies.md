@@ -38,21 +38,6 @@ dependencies) are in `patterns/packaging.md`.
   - "I think inherit pkgconfig should be the way to go here"
     (netcat-openbsd: fix implicit dependency on pkg-config, 2017-02)
 
-### DEP-2 No Python 2
-
-- **Severity:** error (Python 2 recipes are gone from OE-Core, as of 2020)
-- **Trigger:** `inherit pythonnative`, `DEPENDS` on `python-native` or
-  `python`, or new code paths for Python 2.
-- **Fix:** `inherit python3native` / depend on `python3-native`; drop Python
-  2 support.
-- **Do not report when:** the line is on an old stable branch that still
-  ships Python 2 (check the target branch).
-- **Evidence:**
-  - "this would need py2 and we do not have py2 anymore in core" (Add
-    nbdkit, 2020-04)
-  - "drop the support for python2, this is long gone." (opencv: upgrade
-    4.8.0 -> 4.9.0, 2024-02)
-
 ### DEP-3 Do not hard-code glibc; use the virtual provider
 
 - **Severity:** error (musl builds fail)
