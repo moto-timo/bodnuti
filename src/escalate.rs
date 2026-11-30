@@ -13,16 +13,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::context::{EXCLUDE, PatchContext, blob, git_out, inside};
+use crate::context::{EXCLUDE, FILE_CAP, PatchContext, blob, git_out, inside};
 use crate::finding::Finding;
-use crate::review::{CallError, Client, Queued, Review, messages, parse, reviewed};
+use crate::review::{CallError, Client, Queued, Reply, Review, fit_any, messages, parse, reviewed};
 
 /// Tool turns before the model must answer (§6).
 const TURNS: usize = 5;
 const GREP_HITS: usize = 50;
 const LOG_LINES: usize = 20;
-/// The same cap as a file in layer 2's context.
-const FILE_CAP: usize = 12 * 1024;
 /// Time an escalation may take at most: five tool turns and an answer.
 // ponytail: a fixed guess, not measured; measure GLM-5.3 turn times first.
 const BUDGET: Duration = Duration::from_secs(10 * 60);
@@ -64,7 +62,7 @@ pub fn run(
         ..layer3.clone()
     };
     let Some(client) = client else {
-        return not("no escalation_model".into());
+        return not("no [review.escalate]".into());
     };
     let Some(repo) = q.repo.as_deref() else {
         return not("no clone recorded".into());
@@ -79,12 +77,7 @@ pub fn run(
         repo,
         commit: &q.context.commit,
     };
-    // One retry, as layer 3 has: an answer outside the schema is not rare.
-    let mut result = escalate(client, &q.context, &q.layer1, guides_dir, &layer3, &tools);
-    if matches!(result, Err(CallError::Failed(_))) {
-        result = escalate(client, &q.context, &q.layer1, guides_dir, &layer3, &tools);
-    }
-    match result {
+    match escalate(client, &q.context, &q.layer1, guides_dir, &layer3, &tools) {
         Ok(mut r) => {
             r.escalation = Some(format!("escalated: {why}"));
             r
@@ -131,6 +124,25 @@ pub struct Tools<'a> {
 }
 
 impl Tools<'_> {
+    /// Adds the model's tool calls and each tool's output, as untrusted
+    /// data, to `msgs`, for the next turn.
+    pub(crate) fn answer(&self, msgs: &mut Value, reply: &Reply, allowed: &[String]) {
+        let list = msgs.as_array_mut().expect("messages are a list");
+        list.push(json!({"role": "assistant", "content": reply.content,
+                         "tool_calls": reply.tool_calls}));
+        for call in &reply.tool_calls {
+            let name = call["function"]["name"].as_str().unwrap_or("");
+            // Arguments arrive as a JSON string; anything else is no args.
+            let args: Value = call["function"]["arguments"]
+                .as_str()
+                .and_then(|a| serde_json::from_str(a).ok())
+                .unwrap_or(Value::Null);
+            let out = self.call(name, &args, allowed);
+            list.push(json!({"role": "tool", "tool_call_id": call["id"],
+                             "content": untrusted(&cut(name, 40).replace(['"', '<', '>'], "_"), &out)}));
+        }
+    }
+
     /// The tools offered: those `on` names.
     pub(crate) fn schema(on: &[String]) -> Value {
         let tool = |name: &str, about: &str, params: Value, required: &[&str]| {
@@ -309,14 +321,7 @@ pub fn escalate(
     layer3: &Review,
     tools: &Tools,
 ) -> Result<Review, CallError> {
-    let (ctx, with_rules) = match crate::review::fit(client, ctx, layer1, guides_dir, true) {
-        Some(c) => (c, true),
-        None => (
-            crate::review::fit(client, ctx, layer1, guides_dir, false)
-                .ok_or_else(|| CallError::Failed("the patch does not fit the context".into()))?,
-            false,
-        ),
-    };
+    let (ctx, with_rules) = fit_any(client, ctx, layer1, guides_dir)?;
     let ctx = &ctx;
     let mut msgs = messages(ctx, layer1, guides_dir, with_rules);
     let leads: Vec<String> = layer3
@@ -370,20 +375,7 @@ pub fn escalate(
             r.completion_tokens = completion_tokens;
             return Ok(r);
         }
-        let list = msgs.as_array_mut().expect("messages are a list");
-        list.push(json!({"role": "assistant", "content": reply.content,
-                         "tool_calls": reply.tool_calls}));
-        for call in &reply.tool_calls {
-            let name = call["function"]["name"].as_str().unwrap_or("");
-            // Arguments arrive as a JSON string; anything else is no args.
-            let args: Value = call["function"]["arguments"]
-                .as_str()
-                .and_then(|a| serde_json::from_str(a).ok())
-                .unwrap_or(Value::Null);
-            let out = tools.call(name, &args, &client.tools);
-            list.push(json!({"role": "tool", "tool_call_id": call["id"],
-                             "content": untrusted(&cut(name, 40).replace(['"', '<', '>'], "_"), &out)}));
-        }
+        tools.answer(&mut msgs, &reply, &client.tools);
     }
     unreachable!("the last turn always answers")
 }

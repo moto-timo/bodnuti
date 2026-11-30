@@ -135,7 +135,7 @@ flowchart TD
   bodnuti fetches from the recipe's own SRC_URI and checksum. A finding is
   shown only when the model confirms it with a line it quotes from the
   patch, its context or a tool's output.
-- **Layer 4** (`escalation_model`) sends risky patches to a larger model
+- **Layer 4** (`[review.escalate]`) sends risky patches to a larger model
   with the review rules and the same tools. It is a draft; on eight logic
   patches it found nothing the check pass had not
   ([`designs/PHASE4.md`](designs/PHASE4.md) §0.1).
@@ -158,59 +158,33 @@ Any OpenAI-compatible server works; these steps use
    spills layers to the CPU runs five to ten times slower. After the first
    request, `ollama ps` must say `100% GPU`.
 2. **Pick a quantization that leaves room for the context.** On a 16 GB
-   card, gemma4 26B-A4B at 4 bits (`UD-IQ4_XS`, 13.6 GB) with a 24k context
-   fits; the default 4-bit builds of 26B to 27B models (17 to 18 GB) do
-   not. Leave out the vision projector if the build has one separate.
-3. **Make a model with the context set:** for Qwen3.8 use
-   [`config/review/qwen3.8-27b.Modelfile`](config/review/qwen3.8-27b.Modelfile)
-   and `qwen3.8-local.toml`; for another model, for example:
-
-   ```
-   ollama pull hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS
-   cat > Modelfile <<'EOF'
-   FROM hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS
-   PARAMETER num_ctx 24576
-   PARAMETER temperature 1
-   PARAMETER top_k 64
-   PARAMETER top_p 0.95
-   EOF
-   ollama create bodnuti-gemma4-26b -f Modelfile
-   ```
-
-4. **Point bodnuti at it:**
-
-   ```toml
-   [review]
-   endpoint = "http://localhost:11434/v1"
-   model = "bodnuti-gemma4-26b"
-   guides = "~/sashiko/projects/yoctoproject/prompts"
-   docs = "~/docs-index.json"
-   verify = true
-   context_tokens = 24576   # the num_ctx of the Modelfile
-   reasoning_effort = "medium"
-   max_tokens = 12000
-   ```
+   card, Qwen3.8-27B at 4 bits with a 48k context fits, text only; the
+   default 4-bit builds of 26B to 27B models (17 to 18 GB) with their
+   vision projector do not.
+3. **Make the model** from
+   [`config/review/qwen3.8-27b.Modelfile`](config/review/qwen3.8-27b.Modelfile):
+   `ollama create bodnuti-qwen3.8-27b-48k-text -f config/review/qwen3.8-27b.Modelfile`.
+4. **Point bodnuti at it** with
+   [`config/review/qwen3.8-local.toml`](config/review/qwen3.8-local.toml),
+   or copy its `[review]` table into `watch.toml`.
 
    Leave `temperature` unset: the model's own setting applies, and
-   reasoning models loop under greedy decoding (temperature 0). One pass
-   is all there is: where a model's verdicts on the same finding split
-   between runs, the cause was a rule, missing knowledge, a failed
-   answer or the draw. `seed` fixes the draw, so a local server gives
-   the same request the same answer and a run can be repeated. Qwen3.8 reads its reasoning
-   level from a line before the system prompt, which Ollama does not
-   write: set it with `system_prefix`. `context_tokens` must match the server:
-   bodnuti leaves out the context a request needs least until it fits
-   with room for `max_tokens`. If a reasoning loop still uses up
-   `max_tokens`, bodnuti asks once more at `retry_effort` (default
-   `none`; gpt-oss answers nothing without reasoning and wants `low`).
+   reasoning models loop under greedy decoding (temperature 0). `seed`
+   fixes the draw, so the same request gets the same answer and a run
+   can be repeated; one pass is all there is. Qwen3.8 reads its
+   reasoning level from a line before the system prompt, which Ollama
+   does not write: set it with `system_prefix`. `context_tokens` must
+   match the server: bodnuti leaves out the context a request needs
+   least until it fits with room for `max_tokens`. If reasoning uses up
+   `max_tokens`, bodnuti asks once more without reasoning.
 5. **Build the docs index** from yocto-docs, bitbake and openembedded-core
    checkouts:
    `python3 bench/phase3/docs_index.py --yocto-docs … --bitbake … --oe-core … --out ~/docs-index.json`.
 
-What to expect, measured on 13 patches of 26 November 2026 with three
-samples: gpt-oss-20b on a 16 GB GPU takes about 6 minutes a patch and
-found 4 of 6 known defects, with 4 false findings; GLM-5.3, hosted, about
-a minute and $0.22 a patch, found 4, with 2 false findings.
+What to expect, measured on 30 November 2026 with Qwen3.8 on a 16 GB
+GPU: about 21 minutes a patch, 16 to find and 5 to check; on a judge
+set of 14 findings with known truth the check pass refuted all 10
+false ones.
 
 `bodnuti poll` and `bodnuti publish` are the watcher's commands; see
 [`docs/DEPLOY.md`](docs/DEPLOY.md).

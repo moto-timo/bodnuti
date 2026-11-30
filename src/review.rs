@@ -29,10 +29,6 @@ pub struct ReviewConfig {
     #[serde(default)]
     pub api_key_file: Option<PathBuf>,
     pub model: String,
-    /// Layer 4 (§6): the larger model risky patches go to, with read-only
-    /// git tools. Unset: no escalation.
-    #[serde(default)]
-    pub escalation_model: Option<String>,
     #[serde(default = "default_context_tokens")]
     pub context_tokens: u32,
     #[serde(default = "default_review_minutes")]
@@ -58,28 +54,19 @@ pub struct ReviewConfig {
     /// (designs/PHASE4.md). Unset: the check pass asks the review's model.
     #[serde(default)]
     pub check: Option<Box<ReviewConfig>>,
-    /// Another endpoint and model for layer 4, as a `[review.escalate]`
-    /// table with the same keys; it replaces `escalation_model`. Unset:
-    /// `escalation_model` on the review's endpoint, if set.
+    /// Layer 4 (§6): the endpoint and model risky patches go to, with
+    /// read-only git tools, as a `[review.escalate]` table with the same
+    /// keys. Unset: no escalation.
     #[serde(default)]
     pub escalate: Option<Box<ReviewConfig>>,
     /// Escalate every patch, not only risky ones: for measuring layer 4.
     #[serde(default)]
     pub escalate_all: bool,
-    /// `chat_template_kwargs.enable_thinking` for models with switchable
-    /// reasoning. Unset: the model's default.
-    #[serde(default)]
-    pub thinking: Option<bool>,
     /// `reasoning_effort` (`none`, `low`, `high`), which FriendliAI's GLM
-    /// models honour where they ignore `enable_thinking`. Unset: the
+    /// models honour. Unset: the
     /// model's default.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
-    /// The effort for the retry after reasoning used up max_tokens. Unset:
-    /// `none`; a model that answers nothing without reasoning (gpt-oss)
-    /// wants `low`.
-    #[serde(default)]
-    pub retry_effort: Option<String>,
     /// Sampling temperature. Unset: the model's own setting, which is what
     /// a reasoning model wants: Qwen and gemma advise against greedy
     /// decoding (0), which makes them reason in loops.
@@ -129,7 +116,6 @@ impl ReviewConfig {
             endpoint: endpoint.into(),
             api_key_file: None,
             model: String::new(),
-            escalation_model: None,
             context_tokens: default_context_tokens(),
             review_minutes: default_review_minutes(),
             timeout_seconds: default_timeout(),
@@ -139,9 +125,7 @@ impl ReviewConfig {
             check: None,
             escalate: None,
             escalate_all: false,
-            thinking: None,
             reasoning_effort: None,
-            retry_effort: None,
             temperature: None,
             seed: None,
             system_prefix: None,
@@ -445,7 +429,6 @@ pub struct Client {
     url: String,
     key: Option<String>,
     pub model: String,
-    thinking: Option<bool>,
     reasoning_effort: Option<String>,
     max_tokens: u32,
     pub(crate) min_confidence: Confidence,
@@ -460,20 +443,16 @@ pub struct Client {
     agent: ureq::Agent,
     format: Cell<Format>,
     /// Set for a retry after the reasoning used up max_tokens: ask for
-    /// `retry_effort` instead of the configured effort.
+    /// no reasoning instead of the configured effort.
     no_reasoning: Cell<bool>,
-    retry_effort: String,
 }
 
 impl Client {
     pub fn new(config: &ReviewConfig) -> Result<Client> {
-        for effort in [&config.reasoning_effort, &config.retry_effort]
-            .into_iter()
-            .flatten()
+        if let Some(effort) = &config.reasoning_effort
+            && !["none", "minimal", "low", "medium", "high"].contains(&effort.as_str())
         {
-            if !["none", "minimal", "low", "medium", "high"].contains(&effort.as_str()) {
-                bail!("reasoning effort {effort:?} is not none, minimal, low, medium or high");
-            }
+            bail!("reasoning effort {effort:?} is not none, minimal, low, medium or high");
         }
         let key = config
             .api_key_file
@@ -484,13 +463,9 @@ impl Client {
             &config.endpoint,
             key,
             &config.model,
-            config.thinking,
             Duration::from_secs(config.timeout_seconds),
         );
         client.reasoning_effort = config.reasoning_effort.clone();
-        if let Some(effort) = &config.retry_effort {
-            client.retry_effort = effort.clone();
-        }
         client.min_confidence = config.min_confidence;
         client.max_tokens = config.max_tokens;
         client.context_tokens = config.context_tokens;
@@ -511,13 +486,7 @@ impl Client {
         Ok(client)
     }
 
-    fn with(
-        endpoint: &str,
-        key: Option<String>,
-        model: &str,
-        thinking: Option<bool>,
-        timeout: Duration,
-    ) -> Client {
+    fn with(endpoint: &str, key: Option<String>, model: &str, timeout: Duration) -> Client {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
@@ -527,7 +496,6 @@ impl Client {
             url: format!("{}/chat/completions", endpoint.trim_end_matches('/')),
             key,
             model: model.into(),
-            thinking,
             reasoning_effort: None,
             max_tokens: default_max_tokens(),
             min_confidence: Confidence::Low,
@@ -540,7 +508,6 @@ impl Client {
             system_prefix: None,
             tools: default_tools(),
             rate_waits: vec![5, 20, 60],
-            retry_effort: "none".into(),
         }
     }
 
@@ -576,11 +543,8 @@ impl Client {
                 Format::None => {}
             }
         }
-        if let Some(on) = self.thinking {
-            body["chat_template_kwargs"] = json!({"enable_thinking": on});
-        }
         if self.no_reasoning.get() {
-            body["reasoning_effort"] = json!(self.retry_effort);
+            body["reasoning_effort"] = json!("none");
         } else if let Some(effort) = &self.reasoning_effort {
             body["reasoning_effort"] = json!(effort);
         }
@@ -1013,8 +977,8 @@ impl Confidence {
     }
 }
 
-/// The answer in `text`, after any `<think>` block, if it fits the schema.
-pub(crate) fn parse(text: &str) -> Option<Answer> {
+/// The JSON object in a model's answer, after its `<think>` blocks.
+pub(crate) fn json_in<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
     let mut text = text.to_string();
     while let Some(start) = text.find("<think>") {
         let end = text[start..]
@@ -1023,7 +987,29 @@ pub(crate) fn parse(text: &str) -> Option<Answer> {
         text.replace_range(start..end, "");
     }
     let (start, end) = (text.find('{')?, text.rfind('}')?);
-    let answer: Answer = serde_json::from_str(text.get(start..=end)?).ok()?;
+    serde_json::from_str(text.get(start..=end)?).ok()
+}
+
+/// The request with the review rules if it fits, else without them: the
+/// rules make the system prompt up to 24 KiB longer, and a large patch
+/// that fits without them is still asked about, without them.
+pub(crate) fn fit_any(
+    client: &Client,
+    ctx: &PatchContext,
+    layer1: &[Finding],
+    guides_dir: Option<&Path>,
+) -> Result<(PatchContext, bool), CallError> {
+    if let Some(c) = fit(client, ctx, layer1, guides_dir, true) {
+        return Ok((c, true));
+    }
+    fit(client, ctx, layer1, guides_dir, false)
+        .map(|c| (c, false))
+        .ok_or_else(|| CallError::Failed("the patch does not fit the context".into()))
+}
+
+/// The answer in `text`, after any `<think>` block, if it fits the schema.
+pub(crate) fn parse(text: &str) -> Option<Answer> {
+    let answer: Answer = json_in(text)?;
     answer
         .findings
         .iter()
@@ -1041,7 +1027,7 @@ fn cut(s: &str) -> String {
 
 /// A line as compared for evidence: without diff markers or spacing. A
 /// carried patch's lines have two markers in the series (`++`, `+-`).
-fn norm(line: &str) -> String {
+pub(crate) fn norm(line: &str) -> String {
     let mut line = line.trim();
     for _ in 0..2 {
         line = line.strip_prefix(['+', '-']).unwrap_or(line).trim_start();
@@ -1348,9 +1334,10 @@ pub fn review(
     let mut last = String::new();
     for attempt in 0..2 {
         let start = Instant::now();
-        // A reasoning loop tends to repeat at the same effort, and
-        // gemma4 26B looped at low effort as at high, so the retry after
-        // one asks for no reasoning: a plainer answer instead of none.
+        // With a seed the same request gets the same answer, so only two
+        // things are asked again: a quick 5xx, and an answer cut while
+        // reasoning, then without reasoning, for a plainer answer instead
+        // of none.
         client.no_reasoning.set(attempt == 1 && last == CUT);
         let reply = client.chat(&messages);
         client.no_reasoning.set(false);
@@ -1361,6 +1348,16 @@ pub fn review(
             // timeout_seconds and is not.
             Err(CallError::Unavailable(e)) if attempt == 1 || !e.starts_with("HTTP 5") => {
                 return Err(CallError::Unavailable(e));
+            }
+            Err(CallError::Failed(e)) if attempt == 1 || e != CUT => {
+                eprintln!(
+                    "review: patch {}: {} failed after {:.1}s: {e}",
+                    ctx.index,
+                    client.model,
+                    start.elapsed().as_secs_f64()
+                );
+                last = e;
+                break;
             }
             Err(CallError::Unavailable(e) | CallError::Failed(e)) => {
                 // Asked again, after a cut answer without reasoning: say
@@ -1387,7 +1384,7 @@ pub fn review(
         );
         let Some(answer) = parse(&reply.content) else {
             last = "the answer did not match the schema".into();
-            continue;
+            break;
         };
         return Ok(reviewed(client, ctx, layer1, answer, &reply));
     }
@@ -1507,26 +1504,15 @@ impl Store {
     }
 }
 
-/// Layer 4's client: `[review.escalate]` if set, else `escalation_model`
-/// on the review's endpoint, else none.
+/// Layer 4's client: `[review.escalate]` if set, else none.
 pub fn escalation_client(config: &ReviewConfig) -> Result<Option<Client>> {
-    if let Some(c) = &config.escalate {
-        return Client::new(c).map(Some);
-    }
-    let Some(model) = &config.escalation_model else {
-        return Ok(None);
-    };
-    let mut c = Client::new(config)?;
-    c.model = model.clone();
-    c.context_tokens = config.context_tokens;
-    Ok(Some(c))
+    config.escalate.as_deref().map(Client::new).transpose()
 }
 
 /// The review step of a poll run: oldest patches first, until the time
 /// slice runs out or the endpoint says 429.
 pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
-    let mut client = Client::new(config)?;
-    client.context_tokens = config.context_tokens;
+    let client = Client::new(config)?;
     let escalation = escalation_client(config)?;
     let docs = config
         .docs
@@ -1545,6 +1531,46 @@ pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
         now,
         deadline,
     )
+}
+
+/// One patch through the layers after the checks: layer 3, layer 4 when
+/// the patch is risky, then the check pass. With `given`, the check pass
+/// judges those findings instead (for measuring it), and layers 3 and 4
+/// are skipped.
+#[allow(clippy::too_many_arguments)]
+pub fn pipeline(
+    client: &Client,
+    checker: &Client,
+    escalation: Option<&Client>,
+    config: &ReviewConfig,
+    q: &Queued,
+    guides_dir: Option<&Path>,
+    given: Option<Review>,
+    deadline: Instant,
+) -> Result<Review, CallError> {
+    let r = match given {
+        Some(r) => r,
+        None => {
+            let r = review(client, &q.context, &q.layer1, guides_dir)?;
+            match crate::escalate::wants(&q.context, &r)
+                .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
+            {
+                Some(why) => crate::escalate::run(escalation, q, r, &why, guides_dir, deadline),
+                None => r,
+            }
+        }
+    };
+    if !config.verify {
+        return Ok(r);
+    }
+    let tools = q.repo.as_deref().map(|repo| crate::escalate::Tools {
+        repo,
+        commit: &q.context.commit,
+    });
+    let tools = tools
+        .as_ref()
+        .filter(|_| crate::escalate::is_sha(&q.context.commit));
+    crate::verify::run(checker, &q.context, &q.layer1, guides_dir, tools, r)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1593,27 +1619,9 @@ fn drain(
         } else {
             // A check pass the endpoint cannot answer leaves the patch
             // queued, like layer 3: its findings were not judged.
-            let answer = review(client, &q.context, &q.layer1, guides_dir).and_then(|r| {
-                let r = match crate::escalate::wants(&q.context, &r)
-                    .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
-                {
-                    Some(why) => {
-                        crate::escalate::run(escalation, &q, r, &why, guides_dir, deadline)
-                    }
-                    None => r,
-                };
-                if !config.verify {
-                    return Ok(r);
-                }
-                let tools = q.repo.as_deref().map(|repo| crate::escalate::Tools {
-                    repo,
-                    commit: &q.context.commit,
-                });
-                let tools = tools
-                    .as_ref()
-                    .filter(|_| crate::escalate::is_sha(&q.context.commit));
-                crate::verify::run(checker, &q.context, &q.layer1, guides_dir, tools, r)
-            });
+            let answer = pipeline(
+                client, checker, escalation, config, &q, guides_dir, None, deadline,
+            );
             down = if matches!(answer, Err(CallError::Unavailable(_))) {
                 down + 1
             } else {
@@ -1721,7 +1729,6 @@ mod tests {
             url,
             Some("secret-token".into()),
             "m",
-            None,
             Duration::from_secs(10),
         );
         c.rate_waits = vec![];
@@ -2158,11 +2165,11 @@ mod tests {
     }
 
     #[test]
-    fn invalid_json_twice_is_not_reviewed() {
-        let (url, seen) = stub(vec![ok("no json here"), ok("{\"findings\": 3}")]);
+    fn invalid_json_is_not_reviewed_and_not_asked_again() {
+        let (url, seen) = stub(vec![ok("no json here")]);
         let r = review(&client(&url), &ctx(), &[], None).unwrap();
         assert!(matches!(r.outcome, Outcome::NotReviewed { .. }));
-        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -2330,28 +2337,14 @@ mod tests {
     fn layer_4_may_ask_another_endpoint() {
         let local = "endpoint = \"http://localhost:11434/v1\"\nmodel = \"gpt-oss\"\n";
         let config: ReviewConfig = toml::from_str(&format!(
-            "{local}escalation_model = \"big\"\n[escalate]\n\
+            "{local}[escalate]\n\
              endpoint = \"https://hosted.example/v1\"\nmodel = \"glm\"\n"
         ))
         .unwrap();
         assert_eq!(escalation_client(&config).unwrap().unwrap().model, "glm");
-        let config: ReviewConfig =
-            toml::from_str(&format!("{local}escalation_model = \"big\"\n")).unwrap();
-        assert_eq!(escalation_client(&config).unwrap().unwrap().model, "big");
         let config: ReviewConfig = toml::from_str(local).unwrap();
         assert!(escalation_client(&config).unwrap().is_none());
         assert!(!config.escalate_all);
-    }
-
-    #[test]
-    fn the_retry_effort_is_configurable() {
-        let cut = r#"{"choices":[{"message":{"content":""},"finish_reason":"length"}],"usage":{}}"#;
-        let (url, seen) = stub(vec![(200, cut.into()), ok(&answer(vec![]))]);
-        let mut c = client(&url);
-        c.reasoning_effort = Some("medium".into());
-        c.retry_effort = "low".into();
-        review(&c, &ctx(), &[], None).unwrap();
-        assert!(seen.lock().unwrap()[1].contains(r#""reasoning_effort":"low""#));
     }
 
     #[test]

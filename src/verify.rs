@@ -11,9 +11,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::context::PatchContext;
-use crate::escalate::{Tools, cut, tools_text, untrusted};
+use crate::escalate::{Tools, cut, tools_text};
 use crate::finding::Finding;
-use crate::review::{CallError, Client, ModelFinding, NO_MESSAGE, Review, fit, lines_in, messages};
+use crate::review::{
+    CallError, Client, ModelFinding, NO_MESSAGE, Review, fit_any, json_in, lines_in, messages, norm,
+};
 
 /// Tool turns before the model must give its verdict.
 const TURNS: usize = 5;
@@ -42,17 +44,7 @@ fn verdict_schema() -> Value {
 
 /// The verdict in `text`, after any `<think>` block.
 fn parse(text: &str) -> Option<Verdict> {
-    let text = match text.rfind("</think>") {
-        Some(end) => &text[end + "</think>".len()..],
-        None => text,
-    };
-    let (start, end) = (text.find('{')?, text.rfind('}')?);
-    serde_json::from_str(text.get(start..=end)?).ok()
-}
-
-/// Whitespace-insensitive: the model may rewrap a quoted line.
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    json_in(text)
 }
 
 /// `review` with only the findings the check pass confirmed, or the
@@ -125,16 +117,7 @@ fn check(
 ) -> Result<(Verdict, u64, u64), CallError> {
     // A config that lists no tools has none.
     let tools = tools.filter(|_| !client.tools.is_empty());
-    // The rules make the system prompt up to 24 KiB longer: a large patch
-    // that fits without them is still checked, without them.
-    let (ctx, with_rules) = match fit(client, ctx, layer1, guides_dir, true) {
-        Some(c) => (c, true),
-        None => (
-            fit(client, ctx, layer1, guides_dir, false)
-                .ok_or_else(|| CallError::Failed("the patch does not fit the context".into()))?,
-            false,
-        ),
-    };
+    let (ctx, with_rules) = fit_any(client, ctx, layer1, guides_dir)?;
     let ctx = &ctx;
     let mut msgs = messages(ctx, layer1, guides_dir, with_rules);
     let finding = format!(
@@ -234,19 +217,7 @@ fn check(
             start.elapsed().as_secs_f64()
         );
         if let (Some(tools), false) = (tools, reply.tool_calls.is_empty() || offer.is_none()) {
-            let list = msgs.as_array_mut().expect("messages are a list");
-            list.push(json!({"role": "assistant", "content": reply.content,
-                             "tool_calls": reply.tool_calls}));
-            for call in &reply.tool_calls {
-                let name = call["function"]["name"].as_str().unwrap_or("");
-                let args: Value = call["function"]["arguments"]
-                    .as_str()
-                    .and_then(|a| serde_json::from_str(a).ok())
-                    .unwrap_or(Value::Null);
-                let out = tools.call(name, &args, &client.tools);
-                list.push(json!({"role": "tool", "tool_call_id": call["id"],
-                                 "content": untrusted(&cut(name, 40).replace(['"', '<', '>'], "_"), &out)}));
-            }
+            tools.answer(&mut msgs, &reply, &client.tools);
             continue;
         }
         let Some(mut v) = parse(&reply.content) else {
@@ -268,7 +239,7 @@ fn check(
         };
         // A confirmation must quote what it rests on, from the request or a
         // tool. One miss may be a misquote: ask once more before refuting.
-        if v.verdict == "confirmed" && (squash(&v.quote).len() < 4 || !seen(&msgs, &v.quote)) {
+        if v.verdict == "confirmed" && (norm(&v.quote).len() < 4 || !seen(&msgs, &v.quote)) {
             if !requoted && turn <= TURNS {
                 requoted = true;
                 let list = msgs.as_array_mut().expect("messages are a list");
@@ -352,10 +323,5 @@ mod tests {
         assert!(!claims_absence(
             "the test uses io.BytesIO but the module io is not imported"
         ));
-    }
-
-    #[test]
-    fn quotes_compare_without_spacing() {
-        assert_eq!(squash("  DEPENDS +=\n   \"zlib\" "), "DEPENDS += \"zlib\"");
     }
 }

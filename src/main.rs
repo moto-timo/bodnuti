@@ -901,13 +901,32 @@ fn check(args: CheckArgs) -> Result<Report> {
                 .filter(|f| f.patch == Some(ctx.index))
                 .cloned()
                 .collect();
-            let answer = match &given {
+            let given = match &given {
                 Some(given) => match given.iter().find(|r| r.index == ctx.index) {
-                    Some(r) => Ok(r.clone()),
+                    Some(r) => Some(r.clone()),
                     None => continue,
                 },
-                None => review::review(&client, ctx, &layer1, config.guides.as_deref()),
+                None => None,
             };
+            let q = review::Queued {
+                list: String::new(),
+                root: String::new(),
+                patch_id: None,
+                queued: 0,
+                layer1,
+                context: ctx.clone(),
+                repo: Some(tree.clone()),
+            };
+            let answer = review::pipeline(
+                &client,
+                checker.as_ref().unwrap_or(&client),
+                escalation.as_ref(),
+                config,
+                &q,
+                config.guides.as_deref(),
+                given,
+                std::time::Instant::now() + std::time::Duration::from_secs(3600),
+            );
             down = match &answer {
                 Err(review::CallError::Unavailable(e)) => {
                     why_down = e.clone();
@@ -915,64 +934,13 @@ fn check(args: CheckArgs) -> Result<Report> {
                 }
                 _ => 0,
             };
-            let r = match answer {
-                Ok(r) if given.is_some() => r,
-                Ok(r) => match escalate::wants(ctx, &r)
-                    .or_else(|| config.escalate_all.then(|| "escalate_all".to_string()))
-                {
-                    Some(why) => escalate::run(
-                        escalation.as_ref(),
-                        &review::Queued {
-                            list: String::new(),
-                            root: String::new(),
-                            patch_id: None,
-                            queued: 0,
-                            layer1: layer1.clone(),
-                            context: ctx.clone(),
-                            repo: Some(tree.clone()),
-                        },
-                        r,
-                        &why,
-                        config.guides.as_deref(),
-                        std::time::Instant::now() + std::time::Duration::from_secs(3600),
-                    ),
-                    None => r,
-                },
-                Err(review::CallError::RateLimited) => {
-                    review::Review::not_reviewed(ctx.index, &client.model, "rate limited")
-                }
-                Err(review::CallError::Unavailable(e) | review::CallError::Failed(e)) => {
-                    review::Review::not_reviewed(ctx.index, &client.model, &e)
-                }
-            };
-            let tools = escalate::Tools {
-                repo: &tree,
-                commit: &ctx.commit,
-            };
-            review.push(if config.verify {
-                let tools = escalate::is_sha(&ctx.commit).then_some(&tools);
-                verify::run(
-                    checker.as_ref().unwrap_or(&client),
-                    ctx,
-                    &layer1,
-                    config.guides.as_deref(),
-                    tools,
-                    r,
-                )
-                .unwrap_or_else(|e| {
-                    let why = match e {
-                        review::CallError::RateLimited => "rate limited".to_string(),
-                        review::CallError::Unavailable(e) | review::CallError::Failed(e) => e,
-                    };
-                    review::Review::not_reviewed(
-                        ctx.index,
-                        &client.model,
-                        &format!("the check pass got no answer: {why}"),
-                    )
-                })
-            } else {
-                r
-            });
+            review.push(answer.unwrap_or_else(|e| {
+                let why = match e {
+                    review::CallError::RateLimited => "rate limited".to_string(),
+                    review::CallError::Unavailable(e) | review::CallError::Failed(e) => e,
+                };
+                review::Review::not_reviewed(ctx.index, &client.model, &why)
+            }));
         }
         if !args.review_context {
             context.clear();

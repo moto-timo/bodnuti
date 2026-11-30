@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::git;
 
 /// One file of context, cut at a line boundary.
-const FILE_CAP: usize = 12 * 1024;
+pub(crate) const FILE_CAP: usize = 12 * 1024;
 /// The cover letter and the series' subjects.
 const SERIES_CAP: usize = 4 * 1024;
 /// All context items of one patch, the diff not counted.

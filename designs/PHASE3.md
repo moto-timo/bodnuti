@@ -292,7 +292,6 @@ endpoint = "http://10.1.0.4:8080/v1"   # OpenAI-compatible; or
 api_key_file = "~/.config/bodnuti/review.key"   # mode 0600; unset: no
                                                 # Authorization header
 model = "..."                          # layer 3, chosen by §8
-escalation_model = "..."               # layer 4; unset: no escalation
 context_tokens = 32768                 # must match the server's setting
 review_minutes = 30                    # time slice per poll run
 timeout_seconds = 480                  # one request
@@ -301,17 +300,14 @@ guides = "..."                         # sashiko's yoctoproject prompts;
                                        # replaces the built-in rules
 docs = "..."                           # docs index (§4 item 6)
 verify = true                          # the check pass (§13.1)
-thinking = false                       # enable_thinking; unset: the
-                                       # model's default
 reasoning_effort = "none"              # none, low, ...: FriendliAI's GLM
                                        # honours this, not enable_thinking
-retry_effort = "none"                  # the retry after a reasoning loop
 max_tokens = 8192                      # room for the answer, reasoning
                                        # included
 min_confidence = "medium"              # drop model findings rated lower
 ```
 
-`guides`, `thinking` and `reasoning_effort` were added while building
+`guides` and `reasoning_effort` were added while building
 layer 3: the guides are part of the configuration §8 measured, and
 reasoning is one of its settings. GLM-5.3-Flash ignores `enable_thinking`
 and, at its default effort, can spend all of `max_tokens` reasoning and
