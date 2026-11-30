@@ -72,69 +72,46 @@ pub fn run(
             f.finding.file.as_deref().unwrap_or("?"),
             f.finding.line.unwrap_or(0)
         );
-        // Asked `samples` times: shown when most answers confirm it. A
-        // failed answer counts as a refutation, refuted being the default.
-        let (mut yes, mut asked, mut why) = (0, 0, String::new());
-        while !decided(yes, asked, client.samples) {
-            asked += 1;
-            match check(client, ctx, layer1, guides_dir, tools, &f) {
-                Ok((v, prompt, completion)) => {
-                    review.prompt_tokens += prompt;
-                    review.completion_tokens += completion;
-                    eprintln!(
-                        "review: patch {}: check pass vote: {at}: {}: {}",
-                        ctx.index,
-                        v.verdict,
-                        cut(&v.reason, 200)
-                    );
-                    if v.verdict == "confirmed" {
-                        yes += 1;
-                    } else if why.is_empty() {
-                        why = format!(
-                            "refuted by the check pass: {at}: {}",
-                            cut(
-                                if v.reason.is_empty() {
-                                    &v.quote
-                                } else {
-                                    &v.reason
-                                },
-                                300
-                            )
-                        );
-                    }
+        // Shown only when the model confirms it; a failed answer counts as
+        // a refutation, refuted being the default.
+        let why = match check(client, ctx, layer1, guides_dir, tools, &f) {
+            Ok((v, prompt, completion)) => {
+                review.prompt_tokens += prompt;
+                review.completion_tokens += completion;
+                eprintln!(
+                    "review: patch {}: check pass vote: {at}: {}: {}",
+                    ctx.index,
+                    v.verdict,
+                    cut(&v.reason, 200)
+                );
+                if v.verdict == "confirmed" {
+                    let mut f = f;
+                    f.votes = Some([1, 1]);
+                    review.findings.push(f);
+                    continue;
                 }
-                Err(CallError::Failed(e)) => {
-                    // Counted as a refutation, so say so: Qwen3.8 thinking
-                    // past max_tokens refuted true findings unseen.
-                    eprintln!("review: patch {}: check pass failed: {at}: {e}", ctx.index);
-                    if why.is_empty() {
-                        why = format!("not confirmed, the check pass failed: {at}: {e}");
-                    }
-                }
-                Err(e) => return Err(e),
+                let reason = if v.reason.is_empty() {
+                    &v.quote
+                } else {
+                    &v.reason
+                };
+                format!("refuted by the check pass: {at}: {}", cut(reason, 300))
             }
-        }
-        if yes * 2 > client.samples {
-            let mut f = f;
-            f.votes = Some([yes, asked]);
-            review.findings.push(f);
-        } else {
-            if client.samples > 1 {
-                why = format!("{why} ({yes} of {asked} confirmed)");
+            Err(CallError::Failed(e)) => {
+                // Counted as a refutation, so say so: Qwen3.8 thinking
+                // past max_tokens refuted true findings unseen.
+                eprintln!("review: patch {}: check pass failed: {at}: {e}", ctx.index);
+                format!("not confirmed, the check pass failed: {at}: {e}")
             }
-            // The finding too, so a log shows what was refuted, not only why.
-            why = format!("{why}; the finding: {}", cut(&f.finding.message, 300));
-            review.dropped.push(why);
-        }
+            Err(e) => return Err(e),
+        };
+        // The finding too, so a log shows what was refuted, not only why.
+        review.dropped.push(format!(
+            "{why}; the finding: {}",
+            cut(&f.finding.message, 300)
+        ));
     }
     Ok(review)
-}
-
-/// Whether `samples` answers can no longer change the majority after
-/// `asked` of them, `yes` confirming: with three, two that agree decide,
-/// and the third answer, minutes of decoding on a local model, is skipped.
-fn decided(yes: u32, asked: u32, samples: u32) -> bool {
-    asked >= samples || yes * 2 > samples || (asked - yes) * 2 >= samples
 }
 
 /// The model's verdict on one finding, and the tokens it took.
@@ -344,22 +321,6 @@ fn claims_absence(message: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::decided;
-
-    #[test]
-    fn sampling_stops_once_the_majority_is_decided() {
-        // Three samples: two that agree decide, a split needs the third.
-        assert!(!decided(0, 0, 3));
-        assert!(!decided(1, 1, 3));
-        assert!(decided(2, 2, 3));
-        assert!(decided(0, 2, 3));
-        assert!(!decided(1, 2, 3));
-        assert!(decided(1, 3, 3));
-        // One sample: one answer; two: both must confirm.
-        assert!(decided(0, 1, 1));
-        assert!(decided(0, 1, 2));
-        assert!(!decided(1, 1, 2));
-    }
     use super::*;
 
     #[test]

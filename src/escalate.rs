@@ -2,7 +2,7 @@
 //! layer 3 request, layer 3's findings as leads, and up to five turns of
 //! read-only tools on the commit git am made of the patch.
 //!
-//! Draft. The tools are git object reads (`git grep`, `cat-file`,
+//! The tools are git object reads (`git grep`, `cat-file`,
 //! `git log`) on the clone the patch was checked in, at that commit: no
 //! checkout, no worktree, no filters or textconv, so no file of the patch
 //! is ever run or written. Every argument from the model is validated as

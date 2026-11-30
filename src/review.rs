@@ -87,8 +87,7 @@ pub struct ReviewConfig {
     pub temperature: Option<f32>,
     /// The sampling seed: the same request then gets the same answer from
     /// a local server, so a run can be repeated and two settings compared
-    /// without chance deciding. Unset: a new draw each time. With
-    /// `samples` above 1 every sample gets this seed, and so one answer.
+    /// without chance deciding. Unset: a new draw each time.
     #[serde(default)]
     pub seed: Option<u64>,
     /// Text put before the system prompt. Qwen3.8 reads its reasoning
@@ -105,17 +104,6 @@ pub struct ReviewConfig {
     /// empty: every branch. Series for other branches get the checks only.
     #[serde(default)]
     pub branches: Vec<String>,
-    /// How many times layer 3 asks, and the check pass asks about each
-    /// finding: layer 3's findings are merged, and the check pass shows a
-    /// finding only when most of its answers confirm it. A model sampled
-    /// at its own temperature answers differently each time, and local
-    /// servers do even at 0. Unset: once.
-    #[serde(default = "default_samples")]
-    pub samples: u32,
-    /// Layer 3 asks once per class of defect (questions()) instead of
-    /// `samples` times the same (designs/PHASE4.md §1).
-    #[serde(default)]
-    pub questions: bool,
     /// Model findings rated below this are dropped (§5.3). The default,
     /// medium: with the evidence rule, high cost defects (docs/STATUS.md).
     #[serde(default = "default_min_confidence")]
@@ -159,8 +147,6 @@ impl ReviewConfig {
             system_prefix: None,
             tools: default_tools(),
             branches: Vec::new(),
-            samples: default_samples(),
-            questions: false,
             min_confidence: default_min_confidence(),
             max_tokens: default_max_tokens(),
         }
@@ -169,10 +155,6 @@ impl ReviewConfig {
 
 fn default_tools() -> Vec<String> {
     ["grep", "show", "log"].map(String::from).to_vec()
-}
-
-fn default_samples() -> u32 {
-    1
 }
 
 fn default_context_tokens() -> u32 {
@@ -309,12 +291,11 @@ pub struct ModelFinding {
     pub finding: Finding,
     pub category: String,
     pub confidence: String,
-    /// The lines the model quoted as evidence, checked against the request;
-    /// how answers of several samples are matched (review()).
+    /// The lines the model quoted as evidence, checked against the request.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub evidence: String,
-    /// The check pass's votes, confirmed and asked, so runs can measure
-    /// how often samples of one model disagree.
+    /// The check pass's votes, confirmed and asked: [1, 1] when it
+    /// confirmed the finding; reviews from before one pass may hold more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub votes: Option<[u32; 2]>,
 }
@@ -470,10 +451,6 @@ pub struct Client {
     pub(crate) min_confidence: Confidence,
     /// The server's context; a request is cut to fit it (fit()).
     pub(crate) context_tokens: u32,
-    /// How many times to ask (ReviewConfig::samples).
-    pub(crate) samples: u32,
-    /// Ask layer 3 once per class (ReviewConfig::questions).
-    pub(crate) questions: bool,
     /// Seconds to wait after each HTTP 429 before asking again.
     rate_waits: Vec<u64>,
     temperature: Option<f32>,
@@ -517,8 +494,6 @@ impl Client {
         client.min_confidence = config.min_confidence;
         client.max_tokens = config.max_tokens;
         client.context_tokens = config.context_tokens;
-        client.samples = config.samples.max(1);
-        client.questions = config.questions;
         client.temperature = config.temperature;
         client.seed = config.seed;
         client.system_prefix = config.system_prefix.clone();
@@ -560,8 +535,6 @@ impl Client {
             agent,
             format: Cell::new(Format::JsonSchema),
             no_reasoning: Cell::new(false),
-            samples: 1,
-            questions: false,
             temperature: None,
             seed: None,
             system_prefix: None,
@@ -636,7 +609,7 @@ impl Client {
         name: &str,
         answer: &Value,
     ) -> Result<Reply, CallError> {
-        // A short burst of 429s (samples, the check pass) is waited out
+        // A short burst of 429s (layer 3, the check pass) is waited out
         // before the step gives up for this run.
         let mut waits = self.rate_waits.iter();
         loop {
@@ -1350,83 +1323,12 @@ pub(crate) fn fit(
     Some(ctx)
 }
 
-/// The classes of `classes.md` asked one at a time with `questions`:
-/// 1 to 4. The fifth, a backport untrue to upstream, needs upstream
-/// (designs/PHASE4.md §7).
-fn questions() -> Vec<&'static str> {
-    include_str!("../plugins/bodnuti/skills/yocto-review-rules/classes.md")
-        .lines()
-        .filter(|l| ["1.", "2.", "3.", "4."].iter().any(|n| l.starts_with(n)))
-        .collect()
-}
-
-/// Layer 3's review of one patch: asked `samples` times, or once per
-/// class with `questions`, the findings of every answer merged, a repeat
-/// of a kept finding left out.
+/// Layer 3's review of one patch: one request, its findings validated.
 pub fn review(
     client: &Client,
     ctx: &PatchContext,
     layer1: &[Finding],
     guides_dir: Option<&Path>,
-) -> Result<Review, CallError> {
-    let mut merged: Option<Review> = None;
-    let asks: Vec<Option<&str>> = if client.questions {
-        questions().into_iter().map(Some).collect()
-    } else {
-        vec![None; client.samples as usize]
-    };
-    for question in asks {
-        let r = review_once(client, ctx, layer1, guides_dir, question)?;
-        merged = Some(match merged {
-            None => r,
-            Some(m) if m.outcome != Outcome::Reviewed => r,
-            Some(mut m) => {
-                if r.outcome == Outcome::Reviewed {
-                    for f in r.findings {
-                        let repeat = m.findings.iter().any(|k| {
-                            k.finding.file == f.finding.file
-                                && (same_evidence(&k.evidence, &f.evidence)
-                                    || match (k.finding.line, f.finding.line) {
-                                        (Some(a), Some(b)) => a.abs_diff(b) <= RESTATE_LINES,
-                                        _ => k.finding.message == f.finding.message,
-                                    })
-                        });
-                        if repeat {
-                            m.dropped.push(format!(
-                                "found again in another sample: {}:{}",
-                                f.finding.file.as_deref().unwrap_or("?"),
-                                f.finding.line.unwrap_or(0)
-                            ));
-                        } else {
-                            m.findings.push(f);
-                        }
-                    }
-                    m.dropped.extend(r.dropped);
-                }
-                m.prompt_tokens += r.prompt_tokens;
-                m.completion_tokens += r.completion_tokens;
-                m
-            }
-        });
-    }
-    Ok(merged.expect("samples is at least 1"))
-}
-
-/// Whether two findings rest on the same quoted line: samples describe
-/// one defect in other words and at other lines, but quote its line.
-fn same_evidence(a: &str, b: &str) -> bool {
-    let lines =
-        |e: &str| -> Vec<String> { e.lines().map(norm).filter(|l| l.len() >= 16).collect() };
-    let b = lines(b);
-    lines(a).iter().any(|l| b.contains(l))
-}
-
-fn review_once(
-    client: &Client,
-    ctx: &PatchContext,
-    layer1: &[Finding],
-    guides_dir: Option<&Path>,
-    question: Option<&str>,
 ) -> Result<Review, CallError> {
     let Some(ctx) = fit(client, ctx, layer1, guides_dir, false) else {
         return Ok(Review::without_answer(
@@ -1441,18 +1343,7 @@ fn review_once(
         ));
     };
     let ctx = &ctx;
-    let mut messages = messages(ctx, layer1, guides_dir, false);
-    // At the end, so every question's request starts the same and a
-    // local server reuses its prompt cache.
-    if let Some(q) = question {
-        let user = &mut messages[1]["content"];
-        *user = format!(
-            "{}\n\nIn this answer, report only this kind of defect, and an empty \
-             list if the patch has none:\n{q}",
-            user.as_str().unwrap_or_default()
-        )
-        .into();
-    }
+    let messages = messages(ctx, layer1, guides_dir, false);
     let size = messages.to_string().len();
     let mut last = String::new();
     for attempt in 0..2 {
@@ -2386,75 +2277,6 @@ mod tests {
     }
 
     #[test]
-    fn questions_ask_once_per_class_at_the_end_of_the_request() {
-        assert_eq!(questions().len(), 4);
-        for q in questions() {
-            assert!(SYSTEM_CORE.contains(q), "{q}");
-        }
-        let foo = "meta/recipes-foo/foo/foo_1.0.bb";
-        let (url, seen) = stub(vec![
-            ok(&answer(vec![finding(foo, Some(1))])),
-            ok(&answer(vec![])),
-            ok(&answer(vec![finding(foo, Some(10))])),
-            ok(&answer(vec![])),
-        ]);
-        let mut c = client(&url);
-        c.samples = 3;
-        c.questions = true;
-        let r = review(&c, &ctx(), &[], None).unwrap();
-        assert_eq!(r.findings.len(), 2);
-        let sent = seen.lock().unwrap();
-        assert_eq!(sent.len(), 4, "one request per class, not samples");
-        for (body, q) in sent.iter().zip(questions()) {
-            let body: Value = serde_json::from_str(body).unwrap();
-            let user = body["messages"][1]["content"].as_str().unwrap();
-            assert!(user.ends_with(q), "{user}");
-        }
-    }
-
-    #[test]
-    fn samples_merge_findings_and_the_check_pass_votes() {
-        let foo = "meta/recipes-foo/foo/foo_1.0.bb";
-        let (url, _) = stub(vec![
-            ok(&answer(vec![finding(foo, Some(1))])),
-            ok(&answer(vec![])),
-            ok(&answer(vec![finding(foo, Some(2)), finding(foo, Some(10))])),
-        ]);
-        let mut c = client(&url);
-        c.samples = 3;
-        let r = review(&c, &ctx(), &[], None).unwrap();
-        let lines: Vec<_> = r.findings.iter().map(|f| f.finding.line).collect();
-        assert_eq!(lines, [Some(1), Some(10)], "line 2 repeats line 1");
-        assert!(r.dropped.iter().any(|d| d.starts_with("found again")));
-
-        let verdict = |v: &str| {
-            ok(&json!({"verdict": v, "quote": "+DEPENDS += \"x\"", "reason": "r"}).to_string())
-        };
-        let (url, _) = stub(vec![
-            verdict("confirmed"),
-            verdict("refuted"),
-            verdict("confirmed"),
-            verdict("refuted"),
-            verdict("confirmed"),
-            verdict("refuted"),
-        ]);
-        let mut c = client(&url);
-        c.samples = 3;
-        let r = crate::verify::run(&c, &ctx(), &[], None, None, r).unwrap();
-        assert_eq!(
-            r.findings.len(),
-            1,
-            "2 of 3 confirmed line 1, 1 of 3 line 10"
-        );
-        assert_eq!(r.findings[0].finding.line, Some(1));
-        assert!(
-            r.dropped
-                .iter()
-                .any(|d| d.contains("(1 of 3 confirmed); the finding: "))
-        );
-    }
-
-    #[test]
     fn a_short_burst_of_429s_is_waited_out() {
         let (url, seen) = stub(vec![(429, "{}".into()), ok(&answer(vec![]))]);
         let mut c = client(&url);
@@ -2464,22 +2286,6 @@ mod tests {
             Outcome::Reviewed
         );
         assert_eq!(seen.lock().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn samples_that_quote_the_same_line_are_one_finding() {
-        assert!(same_evidence(
-            "+    b = io.BytesIO(data.replace(x))",
-            "++    b = io.BytesIO(data.replace(x))\n+import pytest"
-        ));
-        assert!(
-            !same_evidence("+import pytest", "+import pytest"),
-            "too short to tell"
-        );
-        assert!(!same_evidence(
-            "+    b = io.BytesIO(data)",
-            "+    font.glyph[0] = Image.new(x)"
-        ));
     }
 
     #[test]
@@ -2512,11 +2318,11 @@ mod tests {
     fn the_check_pass_may_ask_another_endpoint() {
         let config: ReviewConfig = toml::from_str(
             "endpoint = \"http://localhost:11434/v1\"\nmodel = \"gpt-oss\"\nverify = true\n\
-             [check]\nendpoint = \"https://hosted.example/v1\"\nmodel = \"glm\"\nsamples = 1\n",
+             [check]\nendpoint = \"https://hosted.example/v1\"\nmodel = \"glm\"\n",
         )
         .unwrap();
         let check = Client::new(config.check.as_deref().unwrap()).unwrap();
-        assert_eq!((check.model.as_str(), check.samples), ("glm", 1));
+        assert_eq!(check.model, "glm");
         assert_eq!(Client::new(&config).unwrap().model, "gpt-oss");
     }
 

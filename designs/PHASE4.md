@@ -124,6 +124,11 @@ only a build shows.
 
 ## 1. One question per class
 
+Removed on 30 November 2026 with `samples`: one seeded pass gives the
+same answer each time, and Qwen3.8 finds in one request the clang
+defect that only the questions brought out of gpt-oss-20b, at a
+quarter of the requests.
+
 Layer 3 asks for the five classes of §0.1 in one request, and the local
 finder answers most logic patches with an empty list (§0.1). sashiko
 asks one stage per concern, each with only its own guide. With
@@ -228,6 +233,8 @@ so the replay's 105 Claude sessions show where the plugin falls short:
   `--strict-mcp-config` drops them.
 
 ## 5. Repeats across samples
+
+Moot since 30 November 2026: layer 3 asks once.
 
 With three samples, gpt-oss-20b showed five findings for the two
 python3-pillow import bugs: some samples give no line and quote other

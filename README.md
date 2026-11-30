@@ -193,12 +193,10 @@ Any OpenAI-compatible server works; these steps use
 
    Leave `temperature` unset: the model's own setting applies, and
    reasoning models loop under greedy decoding (temperature 0). One pass
-   is the default; where a model's verdicts on the same finding split
-   between runs, the cause so far was a rule, missing knowledge or a
-   failed answer, so `samples` (several passes, the check pass deciding
-   by majority) is for measuring, not a fix. `seed` fixes the draw, so
-   a local server gives the same request the same answer and a run can
-   be repeated. Qwen3.8 reads its reasoning
+   is all there is: where a model's verdicts on the same finding split
+   between runs, the cause was a rule, missing knowledge, a failed
+   answer or the draw. `seed` fixes the draw, so a local server gives
+   the same request the same answer and a run can be repeated. Qwen3.8 reads its reasoning
    level from a line before the system prompt, which Ollama does not
    write: set it with `system_prefix`. `context_tokens` must match the server:
    bodnuti leaves out the context a request needs least until it fits
