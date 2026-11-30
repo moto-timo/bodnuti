@@ -1524,15 +1524,17 @@ impl Store {
             .then(|| self.dir.join("patch-ids").join(patch_id))
     }
 
-    /// Queues a patch, or, when its patch-id was already reviewed (layer 0),
-    /// copies that review instead.
-    pub fn enqueue(&self, q: &Queued) -> Result<()> {
+    /// Queues a patch, or, when its patch-id was already reviewed by
+    /// `model` (layer 0), copies that review instead. A review by another
+    /// model, such as one before a switch to a local one, is redone.
+    pub fn enqueue(&self, q: &Queued, model: &str) -> Result<()> {
         if let Some(seen) = q.patch_id.as_deref().and_then(|id| self.reviewed_path(id))
             && let Ok(earlier) = std::fs::read(&seen)
+            && let Ok(mut review) = serde_json::from_slice::<Review>(&earlier)
+            && review.model == model
         {
             let path = self.result_path(&q.list, &q.root, q.context.index);
             std::fs::create_dir_all(path.parent().context("result path")?)?;
-            let mut review: Review = serde_json::from_slice(&earlier)?;
             review.index = q.context.index;
             for f in &mut review.findings {
                 f.finding.patch = Some(q.context.index);
@@ -2571,15 +2573,18 @@ mod tests {
             let mut context = ctx();
             context.index = 1;
             store
-                .enqueue(&Queued {
-                    list: "oe-core".into(),
-                    root: root.into(),
-                    patch_id: Some(id.into()),
-                    queued,
-                    layer1: vec![],
-                    context,
-                    repo: None,
-                })
+                .enqueue(
+                    &Queued {
+                        list: "oe-core".into(),
+                        root: root.into(),
+                        patch_id: Some(id.into()),
+                        queued,
+                        layer1: vec![],
+                        context,
+                        repo: None,
+                    },
+                    "m",
+                )
                 .unwrap();
         };
         queue("stale@x", 1, "aa");
@@ -2615,6 +2620,20 @@ mod tests {
         // A resend of a reviewed patch-id is not queued again.
         queue("resend@x", now, "bb");
         assert_eq!(store.queued().len(), 1);
+        // Unless another model reviewed it.
+        let mut context = ctx();
+        context.index = 1;
+        let other = Queued {
+            list: "oe-core".into(),
+            root: "switch@x".into(),
+            patch_id: Some("bb".into()),
+            queued: now,
+            layer1: vec![],
+            context,
+            repo: None,
+        };
+        store.enqueue(&other, "another-model").unwrap();
+        assert_eq!(store.queued().len(), 2);
         assert_eq!(
             store.results("oe-core", "resend@x")[&1].outcome,
             Outcome::Reviewed
@@ -2630,15 +2649,18 @@ mod tests {
             let mut context = ctx();
             context.index = 1;
             store
-                .enqueue(&Queued {
-                    list: "oe-core".into(),
-                    root: root.into(),
-                    patch_id: Some(id.into()),
-                    queued: now - 60,
-                    layer1: vec![],
-                    context,
-                    repo: None,
-                })
+                .enqueue(
+                    &Queued {
+                        list: "oe-core".into(),
+                        root: root.into(),
+                        patch_id: Some(id.into()),
+                        queued: now - 60,
+                        layer1: vec![],
+                        context,
+                        repo: None,
+                    },
+                    "m",
+                )
                 .unwrap();
         }
         // Each patch: a 5xx, its one retry, then no more.
@@ -2670,15 +2692,18 @@ mod tests {
         let store = Store::new(state.path());
         let now = 10 * MAX_AGE_SECS;
         store
-            .enqueue(&Queued {
-                list: "oe-core".into(),
-                root: "a@x".into(),
-                patch_id: Some("aa".into()),
-                queued: now - 60,
-                layer1: vec![],
-                context: ctx(),
-                repo: None,
-            })
+            .enqueue(
+                &Queued {
+                    list: "oe-core".into(),
+                    root: "a@x".into(),
+                    patch_id: Some("aa".into()),
+                    queued: now - 60,
+                    layer1: vec![],
+                    context: ctx(),
+                    repo: None,
+                },
+                "m",
+            )
             .unwrap();
         let found = answer(vec![finding("meta/recipes-foo/foo/foo_1.0.bb", Some(1))]);
         let (url, _) = stub(vec![ok(&found), (429, "{}".into())]);

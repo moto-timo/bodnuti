@@ -304,7 +304,8 @@ impl Runner<'_> {
                 context: ctx,
                 repo: Some(clone.clone()),
             };
-            if let Err(err) = store.enqueue(&queued) {
+            let model = self.config.review.as_ref().map_or("", |r| r.model.as_str());
+            if let Err(err) = store.enqueue(&queued, model) {
                 eprintln!("bodnuti: {root}: queueing patch for review: {err:#}");
             }
         }
