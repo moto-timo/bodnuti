@@ -10,7 +10,18 @@ For layers and BitBake:
 - **patchtest** (OE-Core): commit message, shortlog, Signed-off-by, and the
   `Upstream-Status`, `Signed-off-by` and `CVE:` headers of added `.patch` files;
 - **oelint-adv**: recipe, class, include and configuration style and
-  correctness rules;
+  correctness rules, and bodnuti's own (`assets/oelint/`) for what
+  maintainers ask for again and again: a PV that contradicts or repeats
+  the file name, a CVE tag naming another CVE, a cut-off Backport hash,
+  `*_DISTRO_FEATURES` without features_check, GitHub archive tarballs,
+  old license names, Python 2, PACKAGECONFIG defaults a distro cannot
+  override, build tools in DEPENDS that a class brings, bash for the main
+  package, devtool leftovers and `/usr` or `${D}` in configure options;
+  as style notes, a git URI without `tag=`, an empty PACKAGECONFIG side,
+  a patch applied under an override and `sed -i` on build files;
+- **upstream**, on the host with the network (`--offline` skips it): a
+  Backport of a commit no upstream release contains, and a Submitted
+  pull or merge request upstream has merged;
 - **shellcheck**: shell in task functions and shipped scripts, run as
   `/bin/sh`, which is dash on many hosts;
 - **leftover files**: patch files a series drops from `SRC_URI` but leaves in
