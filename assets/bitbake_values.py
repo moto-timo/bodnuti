@@ -19,7 +19,10 @@ os.makedirs(os.path.join(build, "conf"), exist_ok=True)
 with open(os.path.join(build, "conf", "bblayers.conf"), "w") as f:
     f.write('BBPATH = "${TOPDIR}"\nBBLAYERS = "%s"\n' % " ".join(req["layers"]))
 with open(os.path.join(build, "conf", "local.conf"), "w") as f:
-    f.write('MACHINE = "qemux86-64"\nINHERIT:remove = "sanity"\nBB_NO_NETWORK = "1"\n')
+    # Parsing needs no host tools; the check container has none of gcc,
+    # make or patch, and BitBake would refuse to start without them.
+    f.write('MACHINE = "qemux86-64"\nINHERIT:remove = "sanity"\nBB_NO_NETWORK = "1"\n'
+            'HOSTTOOLS:forcevariable = ""\nHOSTTOOLS_NONFATAL:forcevariable = ""\n')
 os.chdir(build)
 
 import bb.data  # noqa: E402
