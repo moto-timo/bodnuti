@@ -344,6 +344,10 @@ request of every patch that carries a Backport, and the check pass can
 call it as a tool. On libjitterentropy 3.7.0 it reports that the
 hunks differ and that upstream also changed two files the backport
 leaves out.
+Of the 271 Backport lines added to OE-Core and meta-openembedded since
+September 2026, 235 fetch (median 0.3 s); 14 give no URL, 18 a pull
+request, an issue or another form that names no commit, and 4 fail on
+savannah and infraroot.
 
 ### 7.1 Upstream source for the recipe (built)
 

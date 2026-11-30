@@ -376,32 +376,49 @@ pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
 }
 
 /// The `.patch` URL and the commit hash for a commit URL of GitHub, a
-/// GitLab instance or cgit, the forms most Backport lines use. Anything
-/// else, or a hash that is not 40 hex digits, is refused: the URL comes
-/// from the patch.
+/// GitLab instance, cgit or gitweb, the forms most Backport lines use.
+/// Anything else, as a pull request, or a hash shorter than 7 hex digits
+/// is refused: the URL comes from the patch.
 fn patch_url(url: &str) -> Result<(String, String), String> {
     let url = url.trim_end_matches(".patch").trim_end_matches('/');
-    let hex = |h: &str| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    let hex = |h: &str| (7..=40).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit());
+    // A query parameter (cgit's id=, gitweb's h=), split at & or ;.
+    let param = |query: &str, key: &str| {
+        query
+            .split(['&', ';'])
+            .find_map(|p| p.strip_prefix(key))
+            .map(String::from)
+    };
     if let Some((base, hash)) = url.split_once("/-/commit/")
         && hex(hash)
     {
         return Ok((format!("{base}/-/commit/{hash}.patch"), hash.to_string()));
     }
-    if let Some((base, query)) = url
-        .split_once("/commit/?id=")
-        .or_else(|| url.split_once("/commit?id="))
-    {
-        let hash = query.split('&').next().unwrap_or("");
-        if hex(hash) {
-            return Ok((format!("{base}/patch/?id={hash}"), hash.to_string()));
+    for key in ["/commit/?", "/commit?", "/patch/?", "/patch?"] {
+        if let Some((base, query)) = url.split_once(key)
+            && let Some(hash) = param(query, "id=").filter(|h| hex(h))
+        {
+            return Ok((format!("{base}/patch/?id={hash}"), hash));
         }
+    }
+    if let Some((base, query)) = url.split_once("gitweb.cgi?")
+        && let Some(project) = param(query, "p=")
+        && let Some(hash) = param(query, "h=").filter(|h| hex(h))
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+    {
+        return Ok((
+            format!("{base}gitweb.cgi?p={project};a=patch;h={hash}"),
+            hash,
+        ));
     }
     if let Some((base, hash)) = url.rsplit_once("/commit/")
         && hex(hash)
     {
         return Ok((format!("{base}/commit/{hash}.patch"), hash.to_string()));
     }
-    Err("the URL is not a commit URL with a full hash".into())
+    Err("the URL is not a commit URL".into())
 }
 
 /// A small text download: a commit's patch.
@@ -547,11 +564,34 @@ mod tests {
             .0,
             format!("https://git.kernel.org/pub/scm/x/y.git/patch/?id={h}")
         );
+        assert_eq!(
+            patch_url("https://github.com/o/r/commit/5b190f0fd9e6")
+                .unwrap()
+                .0,
+            "https://github.com/o/r/commit/5b190f0fd9e6.patch"
+        );
+        assert_eq!(
+            patch_url(&format!(
+                "https://gcc.gnu.org/cgit/gcc/commit/?h=releases/gcc-16&id={h}"
+            ))
+            .unwrap()
+            .0,
+            format!("https://gcc.gnu.org/cgit/gcc/patch/?id={h}")
+        );
+        assert_eq!(
+            patch_url(&format!(
+                "https://sourceware.org/git/gitweb.cgi?p=binutils-gdb.git;h={h}"
+            ))
+            .unwrap()
+            .0,
+            format!("https://sourceware.org/git/gitweb.cgi?p=binutils-gdb.git;a=patch;h={h}")
+        );
         assert!(
-            patch_url("https://github.com/o/r/commit/0123abc").is_err(),
-            "short hash"
+            patch_url("https://github.com/o/r/commit/0123ab").is_err(),
+            "too short"
         );
         assert!(patch_url("https://github.com/o/r/pull/12").is_err());
+        assert!(patch_url("https://gitlab.gnome.org/GNOME/pango/-/issues/900").is_err());
     }
 
     #[test]
