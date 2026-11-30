@@ -772,10 +772,6 @@ const RULES: &[(&str, &str)] = &[
         include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-src-uri.md"),
     ),
     (
-        "rules-syntax.md",
-        include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-syntax.md"),
-    ),
-    (
         "rules-target-scripts.md",
         include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-target-scripts.md"),
     ),

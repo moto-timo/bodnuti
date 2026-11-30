@@ -6,39 +6,6 @@ Applies to: `.bb`, `.bbappend`, `.inc` hunks with `do_install`, `FILES`,
 contain a literal `/usr`, `/etc`, `/var`, `/lib`, `/bin`, `/sbin`, or refer
 to `${D}`, `${WORKDIR}`, `STAGING_*` or `*_native` variables.
 
-### PATH-1 Use the path variables, not literal FHS paths
-
-- **Severity:** warning (wrong with usrmerge, multilib, or a distro that
-  changes the paths)
-- **Trigger:** a literal path in an install command, `FILES`, or an option
-  passed to the build, where a variable exists:
-
-  | Literal | Variable |
-  |---|---|
-  | `/usr` | `${prefix}` |
-  | `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` | `${bindir}`, `${sbindir}`, `${base_bindir}`, `${base_sbindir}` |
-  | `/usr/lib`, `/lib` | `${libdir}`, `${base_libdir}`; `${nonarch_libdir}` / `${nonarch_base_libdir}` for arch-independent `lib` paths (firmware, udev, tmpfiles.d) |
-  | `/usr/include` | `${includedir}` |
-  | `/usr/share` | `${datadir}` |
-  | `/etc` | `${sysconfdir}` |
-  | `/var` | `${localstatedir}` |
-  | `${systemd_unitdir}/system` | `${systemd_system_unitdir}` |
-  | `${WORKDIR}/build`, `${S}/../build` | `${B}` |
-
-- **Fix:** replace the literal with the variable, in `FILES` and in
-  `${D}${...}` install paths.
-- **Do not report when:** the literal is part of a `sed` match that must
-  equal upstream's text; it is `/dev`, `/proc`, `/sys` or `/tmp`; it is in a
-  comment; it is inside file content that a later `sed` rewrites. Report a
-  literal path only when the patch adds it.
-- **Evidence:**
-  - "Don't hardcode /var here, use ${localstatedir}." (sudo: provide sudo
-    paths through EXTRA_OECONF, 2017-12)
-  - "Please use ${sysconfdir} here instead of hardcoding /etc"
-    (dediprog-flasher: enable native builds, 2025-05)
-  - "Replace ${systemd_unitdir}/system with ${systemd_system_unitdir}"
-    (weston-init: Add possibility to run weston as non-root user, 2019-09)
-
 ### PATH-2 Point the build at the sysroot, not at ${D} or native paths
 
 - **Severity:** warning

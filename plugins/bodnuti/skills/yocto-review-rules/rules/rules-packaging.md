@@ -35,27 +35,6 @@ General packaging rules are in `patterns/packaging.md`; `=` versus `+=` on
   - "Why do we need to add all the individual package splits to PROVIDES?"
     (iproute2: split ip to individual package, 2020-12)
 
-### PKG-2 Do not silence QA or stripping without a cause
-
-- **Severity:** warning
-- **Trigger:** a new `INSANE_SKIP` entry (`ldflags`, `dev-so`, `dev-elf`,
-  `already-stripped`, `32bit-time`, ...) or `INHIBIT_PACKAGE_STRIP = "1"`,
-  with no comment naming why the check cannot be met.
-- **Problem:** the QA check usually points at a real defect: `ldflags`
-  means the build ignored `LDFLAGS` (no hardening, no hash style);
-  disabling stripping ships larger binaries.
-- **Fix:** fix the cause (pass `LDFLAGS` to the build, package the file in
-  the right package); if a skip stays, make it per package
-  (`INSANE_SKIP:${PN} += "..."`) with a comment.
-- **Do not report when:** a comment gives a cause that cannot be fixed in
-  the recipe (prebuilt binaries, firmware blobs, plugins loaded by a fixed
-  `.so` name); the skip is unchanged by the patch.
-- **Evidence:**
-  - "This one should be taken seriosly - what step made it necessary?"
-    (lmdb: add recipe, 2021-07)
-  - "it means we can not have stripped binaries and it will increase the
-    size unnecessarily" (libcamera: fix packaging and installation, 2020-07)
-
 ### PKG-3 Test-only build changes are gated on ptest
 
 - **Severity:** warning

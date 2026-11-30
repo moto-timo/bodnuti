@@ -12,42 +12,6 @@ Check only the header of the patch file: the text between `Subject:` (or the
 top of the file) and the `---` line or the first `diff`/`Index:` line. Report
 only on patch files the series adds or whose header it changes.
 
-## PH1. Upstream-Status missing or misspelled
-
-- **Severity:** error
-- **Trigger:** a new patch file whose header has no line starting exactly
-  with `Upstream-Status:`. This includes near misses: `Upstream status:`,
-  `Upstream Status:`, `Upstream-status`, or the status written only in the
-  commit message of the series.
-- **Problem:** the tag is machine-read (patchtest, the patch status
-  reports). A misspelled tag counts as missing.
-- **Fix:** add `Upstream-Status: <Value> [...]` to the patch file header,
-  spelled exactly, with one of the values in `patch-files.md`.
-- **Do not report when:** the correctly spelled tag is present anywhere in
-  the header, including after the commit text and before `---`; the
-  series only deletes the patch file; the header is unchanged and the tag
-  was already missing before (mark it pre-existing instead).
-- **Evidence:**
-  - "This is a machine-readable tag, so please use the correct form Upstream-Status: Pending." — mesa-demos: OpenVG demos (2016-05)
-  - "Upstream-Status, you need the hyphen." — createrepo-c: Fix setup of logging (2018-12)
-
-## PH2. Submitted without a link to the submission
-
-- **Severity:** warning
-- **Trigger:** `Upstream-Status: Submitted` with no `[...]`, or with a
-  bracket that names only a mailing list address (`[foo-devel@lists...]`)
-  or a project name, not a URL.
-- **Problem:** maintainers need to follow the submission to see whether it
-  was merged, changed or rejected. A list address does not identify the
-  message.
-- **Fix:** `Upstream-Status: Submitted [<URL>]`, pointing at the pull or
-  merge request, the bug, or the message in a web mail archive.
-- **Do not report when:** the bracket holds a URL to a specific pull
-  request, merge request, bug or archived message.
-- **Evidence:**
-  - "Submitted [where] please. If it's to a mailing list, link to the message on some web archive." — linux-firmware: replace mkdir by install (2022-05)
-  - "Please add a link to the actual submission post in the mailing list archive, so we can track what happened to it." — xf86-video-intel: CFL-S PCI IDs (2018-01)
-
 ## PH3. Pending although the patch was already submitted
 
 - **Severity:** warning
@@ -205,18 +169,3 @@ only on patch files the series adds or whose header it changes.
 - **Evidence:**
   - "This needs to be separately justified. Do we really need those extra tweaks" — icu: use automake ptest output format (2025-10)
   - "Without an explanation in the long log, I can't tell if this comment was removed intentionally" — bzip2: Add test suite (2020-04)
-
-## PH11. Header information placed below the `---` line
-
-- **Severity:** warning
-- **Trigger:** `Upstream-Status:`, `CVE:`, `Signed-off-by:` or reference
-  links (where the patch came from, bug URLs) placed after the `---`
-  separator, among the diffstat, instead of in the header above it.
-- **Problem:** text below `---` is dropped when devtool or git rebases and
-  regenerates the patch, so the provenance is lost.
-- **Fix:** move these lines above `---`, after the commit message.
-- **Do not report when:** the text below `---` is only a diffstat or a
-  version note that is not needed after merging.
-- **Evidence:**
-  - "keep these notes above the "---" divider in the patch file so that they're not lost if devtool ... is used to rebase" — readline: backport a patch (2025-10)
-  - "The point being that without the git history, we can still identify who sent a patch and whether it was a backport" — python3: fix build on softfloat mips (2019-06)

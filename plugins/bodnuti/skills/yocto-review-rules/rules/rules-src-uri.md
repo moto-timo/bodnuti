@@ -5,7 +5,7 @@ Applies to: `.bb`, `.bbappend`, `.inc` hunks that change `SRC_URI`,
 `PYPI_SRC_URI`, `S`, or add a patch to `SRC_URI` behind a condition.
 
 Patch headers (`Upstream-Status`, `CVE:`) are in `patterns/patch-files.md`;
-broken quoting in `rules-syntax.md`; `SRCREV` in `rules-versions.md`.
+`SRCREV` in `rules-versions.md`.
 
 ### SRC-1 No GitHub-generated archive tarballs
 
@@ -27,28 +27,6 @@ broken quoting in `rules-syntax.md`; `SRCREV` in `rules-versions.md`.
   - "Archived tags in Github are unfortunately not immutable, so their use
     is discouraged (and it also throws a fatal QA check)." (testdisk: add
     recipe, 2025-04)
-
-### SRC-2 Use BPN and PV, not PN or literal names and versions
-
-- **Severity:** error for `PN` (breaks native, nativesdk and multilib
-  builds); warning for a literal version
-- **Trigger:** `${PN}` inside `SRC_URI`, `S`, or a source/install path; or a
-  literal copy of the recipe's version or name in `SRC_URI`
-  (`.../tinyproxy-1.8.4.tar.gz` in `tinyproxy_1.8.4.bb`).
-- **Problem:** `PN` becomes `foo-native`, `nativesdk-foo` or `lib32-foo` in
-  the other variants, so the URL or path is wrong there. A literal version
-  is missed at the next upgrade and fetches the old source.
-- **Fix:** `${BPN}`, `${PV}`, `${BP}` (= `${BPN}-${PV}`).
-- **Do not report when:** `${PN}` names a package (`FILES:${PN}`,
-  `RDEPENDS:${PN}`, `PACKAGES`) — that is correct; the upstream file name
-  uses a different version format than `PV` (computed elsewhere). Never
-  report `${BPN}-${PV}` versus `${BP}`: that is style.
-- **Evidence:**
-  - "In native or nativesdk builds PN will be ell-native or nativesdk-ell,
-    so PN here should be BPN" (ell: add recipe, 2019-04)
-  - "It should be BPN instead of PN, otherwise this will break with
-    multilib." (stm32flash: add recipe, 2018-05)
-  - "Use ${PV} for 2nd 1.8.4 as well." (tinyproxy: Add recipe, 2017-04)
 
 ### SRC-3 Do not apply patches conditionally
 

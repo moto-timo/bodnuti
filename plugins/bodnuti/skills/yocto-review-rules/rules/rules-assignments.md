@@ -37,26 +37,3 @@ maintainers keep finding that follow from them.
     you build a ptest image" (python3-python-dotenv: new recipe, 2025-11)
   - "Other RDEPENDS are overwritten. So why not use '+=' ?" (bluez5: add dbus
     to RDEPENDS, 2022-10)
-
-### ASSIGN-2 `VAR:override += "x"` replaces VAR, it does not add to it
-
-- **Severity:** error when the base value carries needed items (for
-  example `DEPENDS`, `TARGET_CPPFLAGS`); warning otherwise
-- **Trigger:** `VAR:<override> += "..."` or `VAR:<override> = "..."` where
-  the author's intent (commit message, the `+=`) is to add to `VAR` for that
-  override: `DEPENDS:class-target += "..."`, `TARGET_CPPFLAGS:arm += "..."`,
-  `RRECOMMENDS:${PN}:class-target += "..."`.
-- **Problem:** `+=` appends to the separate variable `VAR:<override>`. When
-  the override is active, that variable replaces `VAR` entirely, so the base
-  value is lost for that configuration.
-- **Fix:** `VAR:append:<override> = " x"` (note the leading space).
-- **Do not report when:** replacing the whole value for that override is the
-  intent (a complete per-class `PACKAGECONFIG:class-native = "..."`
-  default), or `VAR:<override>` was already assigned a complete value
-  earlier and the `+=` extends that.
-- **Evidence:**
-  - "The above doesn't += to TARGET_CPPFLAGS, it _replaces_ TARGET_CPPFLAGS.
-    This is probably not what you want." (libucontext: use hard/soft float,
-    2025-06)
-  - "This should be DEPENDS:append:class-target = " libstd-rs"" (ripgrep:
-    limit libstd-rs DEPENDS to class-target, 2025-12)
