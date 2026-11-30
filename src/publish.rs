@@ -1279,11 +1279,63 @@ fn model_review_html(report: &Report, review: &Review) -> String {
             format!("<p class=\"muted\">Skipped: {}</p>\n", escape(reason)),
         ),
     };
+    let stats = escape(&review_stats(review));
+    // On hover, and inside too, as a phone has no hover.
+    let (title, line) = if stats.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(" title=\"{stats}\""),
+            format!("<p class=\"muted\">{stats}</p>\n"),
+        )
+    };
     format!(
-        "<details class=\"style model\"><summary>Model review ({model}): {summary}</summary>\n\
+        "<details class=\"style model\"><summary{title}>Model review ({model}): {summary}</summary>\n\
          <p class=\"muted\">Found by a model, not checked by a person; not counted in the result.</p>\n\
-         {body}</details>\n"
+         {line}{body}</details>\n"
     )
+}
+
+/// What a model review cost and decided, in one line: time, tokens,
+/// confidence, layer 4 and the check pass. Empty for older results.
+fn review_stats(review: &Review) -> String {
+    let mut parts = Vec::new();
+    if review.seconds > 0 {
+        let (m, s) = (review.seconds / 60, review.seconds % 60);
+        parts.push(if m > 0 {
+            format!("took {m} min {s} s")
+        } else {
+            format!("took {s} s")
+        });
+    }
+    if review.completion_tokens > 0 {
+        parts.push(format!(
+            "{} tokens read, {} written (thinking included)",
+            review.prompt_tokens, review.completion_tokens
+        ));
+    }
+    if let Some(c) = &review.confidence {
+        parts.push(format!("confidence {c}"));
+    }
+    if let Some(e) = &review.escalation {
+        parts.push(format!("layer 4: {e}"));
+    }
+    let refuted = review
+        .dropped
+        .iter()
+        .filter(|d| d.starts_with("refuted by the check pass"))
+        .count();
+    if refuted > 0 {
+        parts.push(format!("{refuted} refuted by the check pass"));
+    }
+    if !review.prompt.is_empty() {
+        parts.push(format!("prompt {}", review.prompt));
+    }
+    let mut line = parts.join("; ");
+    if let Some(first) = line.get(..1) {
+        line = first.to_uppercase() + &line[1..];
+    }
+    line
 }
 
 /// A patch's style findings (`patch` None: the series'), collapsed in a
@@ -1468,6 +1520,7 @@ mod tests {
             prompt: "v2".into(),
             min_confidence: "medium".into(),
             escalation: None,
+            seconds: 0,
         }
     }
 
@@ -1477,11 +1530,19 @@ mod tests {
         let html = model_review_html(&r, &model_review(review::Outcome::Reviewed));
         assert!(
             html.starts_with(
-                "<details class=\"style model\"><summary>Model review (glm&lt;b&gt;): 1 finding</summary>"
+                "<details class=\"style model\"><summary title=\"Prompt v2\">Model review (glm&lt;b&gt;): 1 finding</summary>"
             ),
             "{html}"
         );
         assert!(html.contains("not checked by a person"), "{html}");
+        let mut timed = model_review(review::Outcome::Reviewed);
+        (timed.seconds, timed.prompt_tokens, timed.completion_tokens) = (754, 20000, 6000);
+        timed.dropped = vec!["refuted by the check pass: x".into()];
+        assert_eq!(
+            review_stats(&timed),
+            "Took 12 min 34 s; 20000 tokens read, 6000 written (thinking included); \
+             1 refuted by the check pass; prompt v2"
+        );
         assert!(html.contains("warning, high confidence"), "{html}");
         assert!(!html.contains("check pass"), "{html}");
         assert!(

@@ -375,6 +375,10 @@ pub struct Review {
     /// should have (§6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation: Option<String>,
+    /// Wall-clock seconds the whole review took, check pass and layer 4
+    /// included; 0 in older results.
+    #[serde(default)]
+    pub seconds: u64,
 }
 
 impl Review {
@@ -402,6 +406,7 @@ impl Review {
             prompt: PROMPT.into(),
             min_confidence: String::new(),
             escalation: None,
+            seconds: 0,
         }
     }
 }
@@ -1277,6 +1282,7 @@ pub(crate) fn reviewed(
         prompt: PROMPT.into(),
         min_confidence: client.min_confidence.as_str().into(),
         escalation: None,
+        seconds: 0,
     }
 }
 
@@ -1684,7 +1690,8 @@ fn drain(
         if let Some(docs) = docs {
             crate::context::add_docs(&mut q.context, docs);
         }
-        let result = if now.saturating_sub(q.queued) > MAX_AGE_SECS {
+        let started = Instant::now();
+        let mut result = if now.saturating_sub(q.queued) > MAX_AGE_SECS {
             Review::without_answer(
                 q.context.index,
                 &client.model,
@@ -1745,6 +1752,7 @@ fn drain(
                 ),
             }
         };
+        result.seconds = started.elapsed().as_secs();
         store.save(&q, &result)?;
         // Gone already (an operator moved it, another run took it): done.
         match std::fs::remove_file(path) {
