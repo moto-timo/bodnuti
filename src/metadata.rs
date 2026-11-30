@@ -11,8 +11,10 @@
 //! One more reads the patch files a series carries: a Backport URL whose
 //! commit hash was cut off, which model review found on curl's
 //! CVE-2026-87865 backport and a fixed rule finds every time, and a CVE:
-//! tag that names none of the CVEs its file is named for. And a recipe's
-//! PV that contradicts the version in its file name.
+//! tag that names none of the CVEs its file is named for. And what
+//! maintainers ask for on new recipes again and again: a PV that
+//! contradicts the version in the file name, or repeats it, and a git URI
+//! in SRC_URI without the `tag=` that lets the fetcher check SRCREV.
 
 use crate::finding::{Finding, Severity, Tool};
 use crate::series::{Patch, Series};
@@ -190,11 +192,10 @@ fn file_version(file: &str) -> Option<&str> {
     (version.starts_with(|c: char| c.is_ascii_digit())).then_some(version)
 }
 
-/// An added `PV = "..."` whose literal text, with `${...}` taken out,
-/// does not hold the version the file name gives: python3-construct_2.10.70.bb
-/// set PV = "1.0+git", so the package was built as version 1.0.
+/// The value of an added `PV = "..."` in a recipe named for a version,
+/// with that version.
 // ponytail: plain = ?= ??= := only; PV:append and .= are left alone.
-fn pv_mismatch<'a>(file: &'a str, text: &str) -> Option<(&'a str, String)> {
+fn pv_value<'a, 'b>(file: &'a str, text: &'b str) -> Option<(&'a str, &'b str)> {
     let version = file_version(file)?;
     let rest = text.trim_start().strip_prefix("PV")?.trim_start();
     let value = ["??=", "?=", ":=", "="]
@@ -203,6 +204,14 @@ fn pv_mismatch<'a>(file: &'a str, text: &str) -> Option<(&'a str, String)> {
         .trim()
         .strip_prefix('"')?
         .strip_suffix('"')?;
+    Some((version, value))
+}
+
+/// An added PV whose literal text, with `${...}` taken out, does not hold
+/// the version the file name gives: python3-construct_2.10.70.bb set
+/// PV = "1.0+git", so the package was built as version 1.0.
+fn pv_mismatch<'a>(file: &'a str, text: &str) -> Option<(&'a str, String)> {
+    let (version, value) = pv_value(file, text)?;
     let mut literal = String::new();
     let mut left = value;
     while let Some(at) = left.find("${") {
@@ -219,6 +228,30 @@ fn pv_mismatch<'a>(file: &'a str, text: &str) -> Option<(&'a str, String)> {
     // "${LINUX_VERSION}+git", says nothing about the version.
     (literal.contains(|c: char| c.is_ascii_digit()) && !literal.contains(number))
         .then(|| (version, value.to_string()))
+}
+
+/// An added PV that only repeats the version the file name already sets.
+fn pv_redundant<'a>(file: &'a str, text: &str) -> Option<&'a str> {
+    pv_value(file, text).and_then(|(version, value)| (value == version).then_some(version))
+}
+
+/// An added git URI, in a recipe named for a release, without `tag=`:
+/// the fetcher checks SRCREV against a tag only when the URI names one.
+fn git_uri_without_tag(file: &str, text: &str) -> bool {
+    if file_version(file).is_none_or(|v| v.contains("git")) {
+        return false;
+    }
+    let Some(at) = text.find("git://").or_else(|| text.find("gitsm://")) else {
+        return false;
+    };
+    let uri = text[at..]
+        .split(|c: char| c.is_whitespace() || c == '"' || c == '\\')
+        .next()
+        .unwrap_or("");
+    // A URI with name= is one of several sources, as a kernel's metadata
+    // branch, which has no release tag.
+    !uri.split(';')
+        .any(|p| p.starts_with("tag=") || p.starts_with("name="))
 }
 
 /// Findings for one patch, for a series that targets `release`.
@@ -268,6 +301,32 @@ fn check_patch(patch: &Patch, release: &str) -> Vec<Finding> {
                 message: format!(
                     "PV is set to \"{value}\", but the file name gives version {version}; the package is built with the wrong version"
                 ),
+            });
+        }
+        if line.change == Change::Added
+            && let Some(version) = pv_redundant(line.file, line.text)
+        {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.pv-redundant".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(line.file.to_string()),
+                line: Some(line.number),
+                message: format!(
+                    "PV = \"{version}\" repeats the version the file name already sets; drop the line"
+                ),
+            });
+        }
+        if line.change == Change::Added && git_uri_without_tag(line.file, line.text) {
+            findings.push(Finding {
+                tool: Tool::Bodnuti,
+                check: "bodnuti.metadata.git-tag".into(),
+                severity: Severity::Warning,
+                patch: Some(patch.index),
+                file: Some(line.file.to_string()),
+                line: Some(line.number),
+                message: "the git URI has no tag=: name the release tag, such as tag=v${PV}, so the fetcher checks SRCREV against it".into(),
             });
         }
         let length = line.text.chars().count();
@@ -418,6 +477,50 @@ mod tests {
         assert!(pv_mismatch("recipes/foo_git.bb", r#"PV = "1.0+git""#).is_none());
         assert!(pv_mismatch("recipes/foo.bb", r#"PV = "1.0""#).is_none());
         assert!(pv_mismatch("recipes/foo_1.0.bbappend", r#"PV = "2.0""#).is_none());
+        // The version again is not a mismatch, but a line to drop.
+        assert!(pv_mismatch("recipes/boardid_1.15.0.bb", r#"PV = "1.15.0""#).is_none());
+        assert_eq!(
+            pv_redundant("recipes/boardid_1.15.0.bb", r#"PV = "1.15.0""#),
+            Some("1.15.0")
+        );
+        assert_eq!(
+            pv_redundant("recipes/boardid_1.15.0.bb", r#"PV = "1.15.0+git""#),
+            None
+        );
+        assert_eq!(pv_redundant("recipes/foo_git.bb", r#"PV = "1.0""#), None);
+    }
+
+    #[test]
+    fn a_release_recipe_names_its_git_tag() {
+        let f = "meta-oe/recipes-support/boardid/boardid_1.15.0.bb";
+        assert!(git_uri_without_tag(
+            f,
+            r#"SRC_URI = "git://github.com/x/boardid.git;protocol=https;branch=main""#
+        ));
+        assert!(git_uri_without_tag(
+            f,
+            r#"    gitsm://github.com/x/y.git;branch=main \\"#
+        ));
+        assert!(!git_uri_without_tag(
+            f,
+            r#"SRC_URI = "git://github.com/x/y.git;protocol=https;branch=main;tag=v${PV}""#
+        ));
+        assert!(!git_uri_without_tag(
+            f,
+            r#"SRC_URI = "https://example.com/y-${PV}.tar.gz""#
+        ));
+        assert!(!git_uri_without_tag(
+            "recipes/foo_git.bb",
+            r#"SRC_URI = "git://x/y.git;branch=main""#
+        ));
+        assert!(!git_uri_without_tag(
+            "recipes/foo.inc",
+            r#"SRC_URI = "git://x/y.git;branch=main""#
+        ));
+        assert!(!git_uri_without_tag(
+            "recipes/linux-yocto_7.2.bb",
+            "    git://git.yoctoproject.org/yocto-kernel-cache;type=kmeta;name=meta;branch=yocto-7.2 \\\\"
+        ));
     }
 
     #[test]
