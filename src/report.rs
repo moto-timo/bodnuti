@@ -12,8 +12,20 @@ use crate::patchtest::Counts;
 use crate::series::Series;
 use crate::workspace::{Applied, Staged};
 
+fn first_checks() -> u32 {
+    1
+}
+
+/// The version of the checks a report was made with. Raise it when a
+/// check is added or changes what it reports: the watcher checks open
+/// series made with an older one again (designs/PHASE4.md §2).
+pub const CHECKS: u32 = 2;
+
 #[derive(Serialize, Deserialize)]
 pub struct Report {
+    /// CHECKS when the report was made; 1 for reports from before it.
+    #[serde(default = "first_checks")]
+    pub checks: u32,
     pub series: Series,
     pub base: String,
     pub applied: Vec<Applied>,
@@ -334,6 +346,7 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), raw).unwrap();
         Report {
+            checks: CHECKS,
             series: Series::load(&[file.path()]).unwrap(),
             base: "0123456789abcdef".into(),
             applied: Vec::new(),

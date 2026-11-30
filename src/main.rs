@@ -300,6 +300,15 @@ fn check_ready(
             }
         }
     }
+    // An open series checked with older checks is checked again, so a new
+    // check reaches what is still under review. A landed one stays.
+    for r in state.series.values_mut() {
+        if r.status == watch::Status::Checked
+            && runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
+        {
+            r.status = watch::Status::Complete;
+        }
+    }
     let mut ready: Vec<(String, String)> = state
         .series
         .values()
@@ -991,6 +1000,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     }
 
     Ok(Report {
+        checks: report::CHECKS,
         series,
         base: workspace.base.clone(),
         applied: linted.applied,

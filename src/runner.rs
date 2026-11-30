@@ -94,6 +94,23 @@ impl Runner<'_> {
         self.config.state.join("series").join(list).join(root)
     }
 
+    /// The CHECKS a series' report was made with; current when there is
+    /// no report to tell, so a missing file never triggers a check.
+    pub fn checks_of(&self, list: &str, root: &str) -> u32 {
+        #[derive(serde::Deserialize)]
+        struct Version {
+            #[serde(default = "one")]
+            checks: u32,
+        }
+        fn one() -> u32 {
+            1
+        }
+        std::fs::read(self.series_dir(list, root).join("report.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Version>(&b).ok())
+            .map_or(crate::report::CHECKS, |v| v.checks)
+    }
+
     /// Moves a routed, complete series on to `Checked`, `Duplicate` or
     /// `Unrouted`. An error leaves it `Complete` for the caller to retry.
     /// `members` are the other Message-IDs seen in the series, to fetch its
@@ -985,6 +1002,29 @@ cp "$BODNUTI_TEST_MBOX" "$out/$name"
             "docker: Error response from daemon: pull access denied for x"
         );
         assert_eq!(last_line(b"one\ntwo\n"), "two");
+    }
+
+    #[test]
+    fn a_report_from_older_checks_is_told_apart() {
+        let (_dir, config) = setup();
+        let runner = Runner { config: &config };
+        assert_eq!(
+            runner.checks_of("l", "none@x"),
+            crate::report::CHECKS,
+            "no report"
+        );
+        let write = |root: &str, json: &str| {
+            let d = runner.series_dir("l", root);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("report.json"), json).unwrap();
+        };
+        write("old@x", r#"{"series": {}}"#);
+        assert_eq!(runner.checks_of("l", "old@x"), 1);
+        write(
+            "new@x",
+            &format!(r#"{{"checks": {}}}"#, crate::report::CHECKS),
+        );
+        assert_eq!(runner.checks_of("l", "new@x"), crate::report::CHECKS);
     }
 
     #[test]

@@ -1428,6 +1428,7 @@ mod tests {
 
     fn report(findings: Vec<Finding>) -> Report {
         Report {
+            checks: crate::report::CHECKS,
             series: Series {
                 cover: None,
                 patches: vec![Patch {
