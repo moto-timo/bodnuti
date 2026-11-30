@@ -289,9 +289,12 @@ fn check_ready(
     // after a switch from a hosted model to a local one.
     if let Some(review) = &config.review {
         let store = review::Store::new(&config.state);
+        // A review by another model goes, whatever the series' state: a
+        // series still checked is reviewed again, one that has landed
+        // shows no model review rather than the other model's.
         for r in state.series.values_mut() {
-            if r.status == watch::Status::Checked
-                && store.forget_other(&list.name, &r.tracked.root, &review.model)
+            if store.forget_other(&list.name, &r.tracked.root, &review.model)
+                && r.status == watch::Status::Checked
             {
                 r.status = watch::Status::Complete;
             }
