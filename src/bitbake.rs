@@ -102,30 +102,22 @@ pub fn values(
         None
     } else {
         let rev = git_out(oecore, &["rev-list", "-1", &before, &core_ref])?;
-        Some(Worktree::add(
-            oecore,
-            &tmp.path().join("oecore"),
-            rev.trim(),
-        )?)
+        Some(export(oecore, rev.trim(), &tmp.path().join("oecore"))?)
     };
     // OE-Core's own patches are parsed in their own tree.
     let oecore = match &core {
-        Some(w) => w.dir.as_path(),
+        Some(dir) => dir.as_path(),
         None if own_core => tree,
         None => oecore,
     };
     let bb = match stable.and_then(|_| bitbake_branch(bitbake, oecore)) {
         Some(branch) => {
             let rev = git_out(bitbake, &["rev-list", "-1", &before, &branch])?;
-            Some(Worktree::add(
-                bitbake,
-                &tmp.path().join("bitbake"),
-                rev.trim(),
-            )?)
+            Some(export(bitbake, rev.trim(), &tmp.path().join("bitbake"))?)
         }
         None => None,
     };
-    let bitbake = bb.as_ref().map_or(bitbake, |w| w.dir.as_path());
+    let bitbake = bb.as_deref().unwrap_or(bitbake);
     let mut parsed = Vec::new();
     for (state, rev) in [
         ("before", format!("{commit}^")),
@@ -177,6 +169,29 @@ fn bitbake_branch(bitbake: &Path, oecore: &Path) -> Option<String> {
         .filter(|(v, _)| *v >= min)
         .min()
         .map(|(_, b)| b)
+}
+
+/// The tree of `rev` in `repo`, written to `dir` with git archive: the
+/// check container mounts OE-Core and BitBake read-only, where a worktree
+/// cannot be added.
+fn export(repo: &Path, rev: &str, dir: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let mut archive = crate::git::command(repo)
+        .args(["archive", "--format=tar", rev])
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("git archive")?;
+    let tar = Command::new("tar")
+        .arg("-x")
+        .arg("-C")
+        .arg(dir)
+        .stdin(archive.stdout.take().context("git archive's output")?)
+        .status()
+        .context("tar")?;
+    if !archive.wait()?.success() || !tar.success() {
+        bail!("could not export {rev}");
+    }
+    Ok(dir.to_path_buf())
 }
 
 /// A detached worktree, removed when dropped.
@@ -644,6 +659,44 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_only_clone_is_exported_not_checked_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("r");
+        std::fs::create_dir_all(repo.join("lib/bb")).unwrap();
+        std::fs::write(repo.join("lib/bb/__init__.py"), "x\n").unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "1"]);
+        // As the check container mounts it: nothing under .git writable.
+        let ro = |mode| {
+            for e in ["", "objects", "refs"] {
+                std::fs::set_permissions(
+                    repo.join(".git").join(e),
+                    std::fs::Permissions::from_mode(mode),
+                )
+                .unwrap();
+            }
+        };
+        ro(0o555);
+        let out = export(&repo, "HEAD", &tmp.path().join("out"));
+        ro(0o755);
+        assert!(out.unwrap().join("lib/bb/__init__.py").is_file());
+    }
 
     #[test]
     fn a_stable_core_gets_its_bitbake_branch() {
