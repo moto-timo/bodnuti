@@ -2142,6 +2142,51 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_tool_call_is_answered_without_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.path().join("a.bb"), "A = \"1\"\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "x"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let (url, seen) = stub(vec![
+            (500, "{}".into()),
+            ok(
+                &json!({"verdict": "confirmed", "quote": "+DEPENDS += \"x\"", "reason": "r"})
+                    .to_string(),
+            ),
+        ]);
+        let mut r = Review::not_reviewed(2, "m", "");
+        r.findings.push(ModelFinding {
+            finding: layer1().remove(0),
+            category: "other".into(),
+            confidence: "high".into(),
+            evidence: String::new(),
+            votes: None,
+        });
+        let tools = crate::escalate::Tools {
+            repo: dir.path(),
+            commit: &head,
+        };
+        let r = crate::verify::run(&client(&url), &ctx(), &[], None, Some(&tools), r).unwrap();
+        assert_eq!(r.findings.len(), 1, "{:?}", r.dropped);
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("\"tools\""));
+        assert!(!seen[1].contains("\"tools\""));
+    }
+
+    #[test]
     fn drops_a_second_finding_on_the_same_lines() {
         let content = answer(vec![
             finding("meta/classes-recipe/x.bbclass", Some(1)),

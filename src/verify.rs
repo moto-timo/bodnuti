@@ -189,8 +189,11 @@ fn check(
     let (mut prompt, mut completion) = (0, 0);
     let mut requoted = false;
     let mut nudged = false;
+    let mut tools_broke = false;
     for turn in 0..=TURNS + 1 {
-        let offer = tools.filter(|_| turn < TURNS).map(|_| &schema);
+        let offer = tools
+            .filter(|_| turn < TURNS && !tools_broke)
+            .map(|_| &schema);
         let start = std::time::Instant::now();
         let reply = match client.chat_as(&msgs, offer, "verdict", &answer) {
             // Without tools on the last turns a model may answer with
@@ -202,6 +205,17 @@ fn check(
                     list.push(json!({"role": "user", "content":
                         "Give your verdict now, JSON only, as before."}));
                 }
+                continue;
+            }
+            // Ollama answers 500 when it cannot parse the model's tool
+            // call (Qwen3.8 closing a tag it never opened); the same
+            // request would fail again, so ask on without tools.
+            Err(CallError::Unavailable(e)) if offer.is_some() && e.starts_with("HTTP 500") => {
+                eprintln!(
+                    "review: patch {}: check pass, turn {turn}: {e}; asking on without tools",
+                    ctx.index
+                );
+                tools_broke = true;
                 continue;
             }
             r => r?,
