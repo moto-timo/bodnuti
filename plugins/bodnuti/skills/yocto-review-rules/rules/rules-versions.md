@@ -22,22 +22,3 @@ in a recipe file name, a `git://` `SRC_URI`, or that come from
     (lz4: upgrade to v1.7.5, 2017-02)
   - "perhaps we should leave room for sorting 2.1.0 higher than whatever we
     do now" (luajit: Upgrade to 2.1.0-beta3, 2020-02)
-
-### VER-4 Remove devtool upgrade leftovers
-
-- **Severity:** warning
-- **Trigger:** an upgrade that adds a patch named like
-  `0001-Committing-changes-from-do_patch.patch`, or keeps the comment block
-  `devtool upgrade` writes above `LIC_FILES_CHKSUM` (ending
-  "(example: 'License-Update: copyright years updated.')").
-- **Problem:** the patch is an artefact of devtool, not an upstream change;
-  the comment is instructions to the author, not recipe content.
-- **Fix:** drop the generated patch and the comment; put the license
-  explanation in the commit message (a License-Update: line).
-- **Do not report when:** a patch with a similar name has real content and a
-  proper header.
-- **Evidence:**
-  - "These two are 'devtool upgrade' noise, and should be removed."
-    (libmodule-build-perl: upgrade 0.4229 -> 0.4231, 2020-02)
-  - "above cruft should be deleted." (python3-scons{-native}: upgrade
-    4.1.0 -> 4.2.0, 2021-08)

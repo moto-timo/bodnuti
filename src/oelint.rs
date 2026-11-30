@@ -44,6 +44,9 @@ const STYLE: &[&str] = &[
     "bodnuti.packageconfig-auto",
     // Accepted with a reason in the commit, which oelint does not see.
     "bodnuti.conditional-patch",
+    // A sed of a build file substituting a value only known at build
+    // time is accepted; libgcc and libmd do so.
+    "bodnuti.sed-build-files",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -360,6 +363,14 @@ mod tests {
              PACKAGECONFIG = \"a\"\nPACKAGECONFIG:append:class-target = \" d\"\n\
              DEPENDS:remove = \"zlib\"\nSRC_URI:append:libc-musl = \" file://musl.patch\"\n",
         );
+        write(
+            "recipes/q/q_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             # (example: 'License-Update: copyright years updated.')\n\
+             DEPENDS = \"pkgconfig-native gettext-native zlib\"\nRDEPENDS:${PN} += \"bash\"\n\
+             EXTRA_OECONF = \"--with-foo=${RECIPE_SYSROOT}/usr\"\n\
+             do_configure:prepend() {\n    sed -i -e 's/a/b/' ${S}/configure.ac\n}\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -372,6 +383,7 @@ mod tests {
                     "recipes/c/python3-construct_2.10.70.bb".into(),
                     "recipes/g/gst_1.0.bb".into(),
                     "recipes/p/p_1.0.bb".into(),
+                    "recipes/q/q_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -412,6 +424,16 @@ mod tests {
                 "bodnuti.license-spdx",
                 "bodnuti.overridable-defaults",
                 "bodnuti.python2"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/q/q_1.0.bb"),
+            [
+                "bodnuti.bash-rdepends",
+                "bodnuti.devtool-leftovers",
+                "bodnuti.sed-build-files",
+                "bodnuti.sysroot-paths",
+                "bodnuti.tool-depends"
             ]
         );
         assert!(is_style("bodnuti.git-tag"));

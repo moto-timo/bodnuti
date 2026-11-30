@@ -5,7 +5,7 @@ import os
 import re
 from typing import List
 
-from oelint_parser.cls_item import FlagAssignment, Inherit, Variable
+from oelint_parser.cls_item import Comment, FlagAssignment, Function, Inherit, Variable
 from oelint_parser.cls_stash import Stash
 
 from oelint_adv.cls_rule import Classification, Rule
@@ -297,4 +297,114 @@ class ConditionalPatch(Rule):
                 res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHEN}", ":" + ":".join(cond)))
             elif "bb.utils.contains" in i.VarValue or "bb.utils.filter" in i.VarValue:
                 res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHEN}", "a condition"))
+        return res
+
+
+# Build tools a class brings, and the class to inherit instead.
+TOOL_CLASSES = {
+    "pkgconfig": "pkgconfig", "pkgconfig-native": "pkgconfig",
+    # gettext-native alone is common where the class's gettext is not
+    # wanted (5 of 150 merged OE-Core recipes sampled), so only the
+    # target gettext.
+    "gettext": "gettext",
+    "cmake-native": "cmake", "python3-native": "python3native",
+    "python3-setuptools": "setuptools3 (python3-setuptools-native)",
+}
+
+
+def is_native(path: str) -> bool:
+    return os.path.basename(path).split("_")[0].endswith("-native")
+
+
+class ToolInDepends(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.tool-depends", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="DEPENDS names {TOOL}, a build tool a class brings: inherit {CLASS} instead")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        if is_native(_file):
+            return []
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="DEPENDS"):
+            if i.Origin.endswith(".bbclass") or any(s.startswith("class-") for s in i.SubItems):
+                continue
+            for word in i.VarValueStripped.split():
+                if word in TOOL_CLASSES:
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{TOOL}", word).replace("{CLASS}", TOOL_CLASSES[word]))
+        return res
+
+
+class BashForMainPackage(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.bash-rdepends", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="RDEPENDS:${PN} pulls in bash for every image with the package: make the script POSIX sh, or move it to a subpackage")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        return [f for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                             attribute=Variable.ATTR_VAR, attributeValue="RDEPENDS")
+                if [s for s in i.SubItems if s not in ("append", "prepend")] == ["${PN}"]
+                and "bash" in i.VarValueStripped.split()
+                for f in self.finding(i.Origin, i.InFileLine)]
+
+
+BUILD_FILE = re.compile(r"sed\s+(?:-\w+\s+)*-i\b[^\n;|&]*?(configure\.ac|configure\.in|/configure(?![.\w])|Makefile[\w.]*|CMakeLists\.txt|meson\.build)")
+
+
+class SedOnBuildFiles(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.sed-build-files", severity="info",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="sed -i changes {FILE} in {TASK}: a sed that stops matching after an upgrade fails silently; carry a patch instead")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Function.CLASSIFIER):
+            if i.Origin.endswith(".bbclass"):
+                continue
+            for line in i.FuncBodyStripped.splitlines():
+                m = BUILD_FILE.search(line)
+                # ${D} is the installed files, where sed is the way.
+                if m and "$D" not in line:
+                    res += self.finding(i.Origin, i.InFileLine,
+                                        self.Msg.replace("{FILE}", m.group(1).lstrip("/")).replace("{TASK}", i.FuncName))
+        return res
+
+
+class DevtoolLeftovers(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.devtool-leftovers", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{WHAT} is left over from devtool upgrade: remove it")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Comment.CLASSIFIER):
+            if "(example: 'License-Update:" in i.Raw:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", "The License-Update example comment"))
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            if "Committing-changes-from-do_patch" in i.VarValue:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", "The patch Committing-changes-from-do_patch"))
+        return res
+
+
+class SysrootPathInOptions(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.sysroot-paths", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{VAR} points the build at {PATH}: use the path variables (${includedir}, ${libdir}, STAGING_INCDIR) of the sysroot, not /usr or ${D}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER):
+            # Configure-time options; EXTRA_OEMAKE may install into ${D}.
+            if i.VarName not in ("EXTRA_OECONF", "EXTRA_OECMAKE", "EXTRA_OEMESON") or i.Origin.endswith(".bbclass"):
+                continue
+            for bad in ("${RECIPE_SYSROOT}/usr", "${STAGING_DIR_TARGET}/usr", "${STAGING_DIR_HOST}/usr", "${D}"):
+                if bad in i.VarValue:
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", i.VarName).replace("{PATH}", bad))
+                    break
         return res

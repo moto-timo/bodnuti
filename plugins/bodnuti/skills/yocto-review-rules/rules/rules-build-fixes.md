@@ -55,28 +55,6 @@ architecture, class or libc overrides, or `sed`/regex commands in tasks or
   - "This cannot be enforced, as it would break those AArch64 derivatives,
     which does not have Crypto extension." (abseil-cpp: add recipe, 2020-02)
 
-### BUILD-3 Change build files with a patch, not sed
-
-- **Severity:** warning
-- **Trigger:** `sed -i` on the source's build files (`configure.ac`,
-  `configure`, `Makefile*`, `CMakeLists.txt`, `meson.build`) in a task.
-- **Problem:** a sed that stops matching after an upgrade fails silently,
-  and the intent is hard to read.
-- **Fix:** a patch with an `Upstream-Status` header, ideally sent upstream;
-  or pass the value as a make/configure variable instead of editing the
-  file.
-- **Do not report when:** the sed rewrites installed files in `${D}`
-  (shebangs, build paths for reproducibility); it substitutes a value only
-  known at build time and a patch could not carry it.
-- **Evidence:**
-  - "Ad hoc patching with sed should be avoided if possible because it's
-    difficult to understand and is prone to silent breakage" (ghostscript:
-    avoid neon on unsupported machines, 2023-09)
-  - "Can we do this sed operation as a patch and apply it unconditionally"
-    (alsa-lib: enabling ptest for alsa-lib component, 2024-10)
-  - "Can't you just pass BINDIR=${base_sbindir} ... instead of patching the
-    makefile?" (mdadm: fix do_package failed, 2019-09)
-
 ### BUILD-4 Anchor patterns so they match only what is meant
 
 - **Severity:** warning
