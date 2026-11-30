@@ -592,7 +592,7 @@ Of the 303 patches queued on the live preview on 30 November, 2 only
 drop carried patches and 67 change only versions, so up to a fifth
 less model time, as far as upstream's build files are unchanged.
 
-## 12. Checks that need the network (draft)
+## 12. Checks that need the network (built)
 
 Some questions a fixed rule decides need the network: whether the commit
 a Backport names is in an upstream release (§7.4), whether a Submitted
@@ -624,10 +624,13 @@ too, with the network the user's machine has; `--offline` skips it.
 The model's request keeps the facts only where a rule cannot decide
 (hunks that differ with a reason given).
 
-Question before building: the step on the host (the watcher's runner
-and `bodnuti check`), or a second container run that has network only
-for this? The host is simpler; the container keeps fetched data away
-from the host's files.
+Decided on 30 November 2026: on the host. Built are
+`backport-unreleased` and `submission-merged`; `backport-differs` waits,
+as an adapted backport is common and its reason is often only in
+prose. A host the layer never fetched from is not asked and gives no
+error. On libjitterentropy 3.7.0's carried patch: "upstream commit
+a038d0c372f8 is in no release yet (the branches that do: master): its
+Upstream-Status is Accepted, not Backport".
 
 ## 9. Questions
 

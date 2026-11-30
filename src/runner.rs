@@ -259,6 +259,19 @@ impl Runner<'_> {
             _ => Vec::new(),
         };
         let mut report = self.check(&dir, &repo_name, &root, check_base, &staging)?;
+        // The checks that need the network run here, on the host: the
+        // container has none (designs/PHASE4.md §12).
+        let clone = self.config.cache.join(&repo_name);
+        for a in &report.applied {
+            let (found, errors) = crate::upstream::checks(&clone, a.index, &a.commit);
+            report.findings.extend(found);
+            report.tool_errors.extend(errors.into_iter().map(|message| {
+                crate::finding::ToolError {
+                    tool: crate::finding::Tool::Bodnuti,
+                    message,
+                }
+            }));
+        }
         // The review context goes to the queue, not into the report.
         let context = std::mem::take(&mut report.context);
         // A re-check replaces the applied commits: the old ones' refs
@@ -273,7 +286,6 @@ impl Runner<'_> {
             .collect();
         std::fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
         let store = crate::review::Store::new(&self.config.state);
-        let clone = self.config.cache.join(&repo_name);
         if self.config.review.is_some() {
             // Layer 4's and the check pass's tools read the applied commits
             // later (designs/PHASE3.md §6); a ref keeps them from git gc

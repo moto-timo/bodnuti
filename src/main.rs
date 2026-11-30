@@ -452,6 +452,12 @@ struct CheckArgs {
     /// sandbox (designs/PHASE4.md §10). Unset: none.
     #[arg(long, env = "BODNUTI_BITBAKE")]
     bitbake: Option<PathBuf>,
+    /// Skip the checks that need the network: whether a Backport's commit
+    /// is in an upstream release and whether a Submitted pull request was
+    /// merged (designs/PHASE4.md §12). Skipped in the check container,
+    /// which has no network; the watcher runs them on the host.
+    #[arg(long)]
+    offline: bool,
     /// Also gather the context model review needs for each patch
     /// (designs/PHASE3.md §4) into the JSON report.
     #[arg(long)]
@@ -836,6 +842,16 @@ fn check(args: CheckArgs) -> Result<Report> {
     findings.sort_by(|a, b| {
         (a.patch, a.severity, &a.file, a.line).cmp(&(b.patch, b.severity, &b.file, b.line))
     });
+    if !args.offline && std::env::var_os("BODNUTI_SANDBOXED").is_none() {
+        for a in &linted.applied {
+            let (found, errors) = upstream::checks(&workspace.path(), a.index, &a.commit);
+            findings.extend(found);
+            tool_errors.extend(errors.into_iter().map(|message| ToolError {
+                tool: Tool::Bodnuti,
+                message,
+            }));
+        }
+    }
     // Style findings are kept apart and not counted (designs/PHASE2.md
     // §6.1.1).
     let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings

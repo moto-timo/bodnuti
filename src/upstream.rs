@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::context::blob;
+use crate::finding::{Finding, Severity, Tool};
 use crate::git;
 
 const REF: &str = "refs/bodnuti/upstream/";
@@ -263,20 +264,8 @@ fn tarball(repo: &Path, url: &str, sha256: &str) -> Result<String, String> {
 /// trailers upstream has that the carried patch lacks.
 pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, String> {
     let carried = blob(repo, commit, patch).ok_or("no such file")?;
-    let url = carried
-        .lines()
-        .find_map(|l| {
-            let rest = l.trim().strip_prefix("Upstream-Status:")?.trim();
-            let rest = rest.strip_prefix("Backport")?;
-            let start = rest.find("http")?;
-            Some(
-                rest[start..]
-                    .split([']', ' ', ',', ';'])
-                    .next()?
-                    .to_string(),
-            )
-        })
-        .ok_or("no Upstream-Status: Backport with a URL")?;
+    let (_, url) =
+        status_url(&carried, "Backport").ok_or("no Upstream-Status: Backport with a URL")?;
     let (raw, hash) = patch_url(&url)?;
     known_host(repo, commit, host(&raw)?)?;
     let name = format!("{REF}commit-{hash}");
@@ -322,8 +311,11 @@ pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, S
     match clone_url(&url)
         .ok_or_else(|| "no clone URL for this host".to_string())
         .and_then(|c| {
-            let gitdir = git::run(repo, &["rev-parse", "--absolute-git-dir"])
-                .map_err(|_| "no git dir".to_string())?;
+            let gitdir = git::run(
+                repo,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .map_err(|_| "no git dir".to_string())?;
             releases(
                 &Path::new(gitdir.trim()).join("bodnuti-upstream.git"),
                 &c,
@@ -478,20 +470,8 @@ pub(crate) const UNCHANGED: &str = "upstream's build files did not change betwee
 /// (designs/PHASE4.md §7.5).
 pub(crate) fn submitted(repo: &Path, commit: &str, patch: &str) -> Result<String, String> {
     let carried = blob(repo, commit, patch).ok_or("no such file")?;
-    let url = carried
-        .lines()
-        .find_map(|l| {
-            let rest = l.trim().strip_prefix("Upstream-Status:")?.trim();
-            let rest = rest.strip_prefix("Submitted")?;
-            let start = rest.find("http")?;
-            Some(
-                rest[start..]
-                    .split([']', ' ', ',', ';'])
-                    .next()?
-                    .to_string(),
-            )
-        })
-        .ok_or("no Upstream-Status: Submitted with a URL")?;
+    let (_, url) =
+        status_url(&carried, "Submitted").ok_or("no Upstream-Status: Submitted with a URL")?;
     let api = submission_api(&url).ok_or("not a pull or merge request URL")?;
     known_host(repo, commit, host(&url)?)?;
     let answer = download(&api)?;
@@ -674,6 +654,116 @@ fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The 1-based line and the URL of a carried patch's
+/// `Upstream-Status: <status> [URL]`.
+fn status_url(text: &str, status: &str) -> Option<(u32, String)> {
+    text.lines().enumerate().find_map(|(n, l)| {
+        let rest = l.trim().strip_prefix("Upstream-Status:")?.trim();
+        let rest = rest.strip_prefix(status)?;
+        let start = rest.find("http")?;
+        let url = rest[start..]
+            .split([']', ' ', ',', ';'])
+            .next()?
+            .to_string();
+        Some((n as u32 + 1, url))
+    })
+}
+
+/// The checks that need the network (designs/PHASE4.md §12), on the
+/// carried patches the commit `commit` of patch `index` adds or changes:
+/// a Backport of a commit no upstream release contains, and a Submitted
+/// pull or merge request upstream has merged. A host that does not
+/// answer is an error, not a finding.
+pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> (Vec<Finding>, Vec<String>) {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    let files = git::run(
+        repo,
+        &[
+            "show",
+            "--format=",
+            "--name-only",
+            "--diff-filter=AM",
+            commit,
+        ],
+    )
+    .unwrap_or_default();
+    let finding = |check: &str, file: &str, line: u32, message: String| Finding {
+        tool: Tool::Bodnuti,
+        check: check.into(),
+        severity: Severity::Warning,
+        patch: Some(index),
+        file: Some(file.to_string()),
+        line: Some(line),
+        message,
+    };
+    for file in files
+        .lines()
+        .filter(|f| f.ends_with(".patch") || f.ends_with(".diff"))
+    {
+        let Some(text) = blob(repo, commit, file) else {
+            continue;
+        };
+        if let Some((line, url)) = status_url(&text, "Backport")
+            && let Ok((_, hash)) = patch_url(&url)
+            && let Some(clone) = clone_url(&url)
+        {
+            // A host the layer never fetched from is not asked, silently.
+            if host(&url)
+                .and_then(|h| known_host(repo, commit, h))
+                .is_err()
+            {
+                continue;
+            }
+            let released = Ok(()).and_then(|()| {
+                let gitdir = git::run(
+                    repo,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                )
+                .map_err(|_| "no git dir".to_string())?;
+                releases(
+                    &Path::new(gitdir.trim()).join("bodnuti-upstream.git"),
+                    &clone,
+                    &hash,
+                )
+            });
+            match released {
+                Ok(text) if text.starts_with("No release tag") => found.push(finding(
+                    "bodnuti.upstream.backport-unreleased",
+                    file,
+                    line,
+                    format!("upstream commit {hash} is in no release yet ({}): its Upstream-Status is Accepted, not Backport", text.trim_start_matches("No release tag contains it; ")),
+                )),
+                Ok(_) => {}
+                Err(e) => errors.push(format!("{file}: which releases contain {hash}: {e}")),
+            }
+        }
+        if let Some((line, url)) = status_url(&text, "Submitted")
+            && let Some(api) = submission_api(&url)
+        {
+            if host(&url)
+                .and_then(|h| known_host(repo, commit, h))
+                .is_err()
+            {
+                continue;
+            }
+            match download(&api) {
+                Ok(answer) => {
+                    if let Some(sha) = merged(&answer) {
+                        found.push(finding(
+                            "bodnuti.upstream.submission-merged",
+                            file,
+                            line,
+                            format!("upstream merged {url} as commit {sha}: its Upstream-Status is Backport of that commit, not Submitted"),
+                        ));
+                    }
+                }
+                Err(e) => errors.push(format!("{file}: whether {url} was merged: {e}")),
+            }
+        }
+    }
+    (found, errors)
 }
 
 /// The `.patch` URL and the commit hash for a commit URL of GitHub, a
@@ -1107,6 +1197,50 @@ mod tests {
         assert!(
             text.contains("The submission also changes, and the carried patch does not: b.c"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn network_checks_read_the_status_and_stay_with_known_hosts() {
+        let text = "Subject: x\nUpstream-Status: Backport [https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567]\n";
+        assert_eq!(
+            status_url(text, "Backport"),
+            Some((
+                2,
+                "https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567".into()
+            ))
+        );
+        assert_eq!(status_url(text, "Submitted"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(
+            dir.path().join("x.bb"),
+            "SRC_URI = \"https://example.org/x.tar.gz\"\n",
+        )
+        .unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "1"]);
+        std::fs::write(dir.path().join("fix.patch"), text).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "2"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        // The layer never fetched from github.com: no request, no finding,
+        // and no error either.
+        let (found, errors) = checks(dir.path(), 1, &head);
+        assert!(
+            found.is_empty() && errors.is_empty(),
+            "{found:?} {errors:?}"
         );
     }
 }
