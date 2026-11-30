@@ -68,33 +68,38 @@ pub fn values(
         }
     }
     let tmp = tempfile::tempdir()?;
+    // OE-Core as it was when the patch was written (its author date; git
+    // am made the commit today): a layer of another
+    // repository declares the release series it works with, and BitBake
+    // refuses a core of another series.
+    let core = if tree.join("meta/classes-global").is_dir() {
+        None
+    } else {
+        let date = git_out(tree, &["log", "-1", "--format=%aI", commit])?;
+        let rev = git_out(
+            oecore,
+            &[
+                "rev-list",
+                "-1",
+                &format!("--before={}", date.trim()),
+                "HEAD",
+            ],
+        )?;
+        Some(Worktree::add(
+            oecore,
+            &tmp.path().join("oecore"),
+            rev.trim(),
+        )?)
+    };
+    let oecore = core.as_ref().map_or(oecore, |w| w.dir.as_path());
     let mut parsed = Vec::new();
     for (state, rev) in [
         ("before", format!("{commit}^")),
         ("after", commit.to_string()),
     ] {
-        let dir = tmp.path().join(state);
-        git_out(
-            tree,
-            &[
-                "worktree",
-                "add",
-                "--detach",
-                "--quiet",
-                &path_str(&dir)?,
-                &rev,
-            ],
-        )?;
-        let result = parse(
-            &dir,
-            &recipes,
-            &names,
-            bitbake,
-            oecore,
-            &tmp.path().join(format!("build-{state}")),
-        );
-        let _ = git_out(tree, &["worktree", "remove", "--force", &path_str(&dir)?]);
-        parsed.push(result?);
+        let w = Worktree::add(tree, &tmp.path().join(state), &rev)?;
+        let build = tmp.path().join(format!("build-{state}"));
+        parsed.push(parse(&w.dir, &recipes, &names, bitbake, oecore, &build)?);
     }
     let after = parsed.pop().unwrap_or_default();
     let before = parsed.pop().unwrap_or_default();
@@ -109,9 +114,43 @@ pub fn values(
         })
         .collect();
     Ok(Some(Values {
-        text: render(&recipes, &names, &before, &after),
+        text: render(&recipes, &touched, &names, &before, &after),
         broken,
     }))
+}
+
+/// A detached worktree, removed when dropped.
+struct Worktree {
+    repo: PathBuf,
+    dir: PathBuf,
+}
+
+impl Worktree {
+    fn add(repo: &Path, dir: &Path, rev: &str) -> Result<Worktree> {
+        git_out(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                "--quiet",
+                &path_str(dir)?,
+                rev,
+            ],
+        )?;
+        Ok(Worktree {
+            repo: repo.to_path_buf(),
+            dir: dir.to_path_buf(),
+        })
+    }
+}
+
+impl Drop for Worktree {
+    fn drop(&mut self) {
+        if let Ok(dir) = path_str(&self.dir) {
+            let _ = git_out(&self.repo, &["worktree", "remove", "--force", &dir]);
+        }
+    }
 }
 
 fn path_str(p: &Path) -> Result<String> {
@@ -249,6 +288,16 @@ fn parse(
         );
     };
     let mut parsed: Parsed = serde_json::from_str(line)?;
+    // BitBake logs why the configuration failed and raises only
+    // BBHandledException: keep its last ERROR line.
+    if let Some(e) = parsed.errors.get_mut("")
+        && let Some(why) = format!("{stdout}\n{}", String::from_utf8_lossy(&out.stderr))
+            .lines()
+            .rev()
+            .find_map(|l| l.split_once("ERROR: ").map(|(_, e)| e.to_string()))
+    {
+        *e = why.chars().take(VALUE_CAP).collect();
+    }
     // Back to the paths in the tree, the same before and after.
     let prefix = format!("{}/", dir.display());
     let strip = |p: String| p.strip_prefix(&prefix).map(String::from).unwrap_or(p);
@@ -376,8 +425,15 @@ fn sandbox(ro: &[&Path], rw: &Path) -> Result<Command> {
 
 /// One block per recipe: each value after the patch, with the value
 /// before it when that differs, and a variant's value when it differs
-/// from the target's.
-fn render(recipes: &[String], names: &[String], before: &Parsed, after: &Parsed) -> String {
+/// from the target's. A recipe the patch does not touch, parsed for a
+/// class or include it uses, shows only what the patch changed in it.
+fn render(
+    recipes: &[String],
+    touched: &[String],
+    names: &[String],
+    before: &Parsed,
+    after: &Parsed,
+) -> String {
     let quote = |v: &Option<String>| match v {
         None => "unset".to_string(),
         Some(v) => {
@@ -391,11 +447,12 @@ fn render(recipes: &[String], names: &[String], before: &Parsed, after: &Parsed)
     };
     let mut out = String::new();
     for r in recipes {
-        out.push_str(&format!("{r}\n"));
+        let own = touched.contains(r);
         if let Some(e) = after.errors.get(r) {
-            out.push_str(&format!("  does not parse after the patch: {e}\n"));
+            out.push_str(&format!("{r}\n  does not parse after the patch: {e}\n"));
             continue;
         }
+        let mut lines = String::new();
         let Some(variants) = after.values.get(r) else {
             continue;
         };
@@ -422,14 +479,18 @@ fn render(recipes: &[String], names: &[String], before: &Parsed, after: &Parsed)
                     .and_then(|b| b.get(variant))
                     .and_then(|b| b.get(n));
                 match was {
-                    Some(w) if w != v => out.push_str(&format!(
+                    Some(w) if w != v => lines.push_str(&format!(
                         "  {label} = {} (before: {})\n",
                         quote(v),
                         quote(w)
                     )),
-                    _ => out.push_str(&format!("  {label} = {}\n", quote(v))),
+                    _ if own => lines.push_str(&format!("  {label} = {}\n", quote(v))),
+                    _ => {}
                 }
             }
+        }
+        if !lines.is_empty() {
+            out.push_str(&format!("{r}\n{lines}"));
         }
     }
     out
@@ -509,10 +570,21 @@ mod tests {
             .into_iter()
             .collect(),
         );
-        let text = render(&["a.bb".into()], &["S".into()], &before, &after);
+        let text = render(
+            &["a.bb".into()],
+            &["a.bb".into()],
+            &["S".into()],
+            &before,
+            &after,
+        );
         assert_eq!(text, "a.bb\n  S = \"y\" (before: \"x\")\n");
         after.errors.insert("b.bb".into(), "ParseError".into());
-        let text = render(&["b.bb".into()], &["S".into()], &before, &after);
+        let text = render(&["b.bb".into()], &[], &["S".into()], &before, &after);
+        assert!(text.contains("does not parse after the patch: ParseError"));
+        // A recipe parsed only for an include shows nothing unchanged.
+        let text = render(&["a.bb".into()], &[], &["S".into()], &after, &after);
+        assert!(text.is_empty());
+        let text = render(&["b.bb".into()], &[], &["S".into()], &before, &after);
         assert!(text.contains("does not parse after the patch: ParseError"));
     }
 }
