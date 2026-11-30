@@ -408,3 +408,84 @@ class SysrootPathInOptions(Rule):
                     res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", i.VarName).replace("{PATH}", bad))
                     break
         return res
+
+
+# locale-base-* in a ptest dependency is common in merged recipes (glib,
+# less, curl), so only the glibc packages themselves.
+GLIBC_ONLY = re.compile(r"^glibc(-dev|-utils|-gconv-\S+)?$")
+
+
+class GlibcHardCoded(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.glibc", severity="error",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{VAR} names {PKG}, which does not exist with musl: put it under :libc-glibc or use the virtual provider")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        # A recipe that limits itself to glibc may name it.
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="COMPATIBLE_HOST"):
+            if "musl" in i.VarValue or "gnu" in i.VarValue:
+                return []
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER):
+            if not i.VarName in ("DEPENDS", "RDEPENDS", "RRECOMMENDS") or i.Origin.endswith(".bbclass"):
+                continue
+            if any(s.startswith("libc-") for s in i.SubItems):
+                continue
+            for word in i.VarValueStripped.split():
+                if GLIBC_ONLY.match(word):
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", i.VarName).replace("{PKG}", word))
+        return res
+
+
+class SystemdUnitsWithoutClass(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.systemd-units", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="{TASK} installs a systemd unit, but the recipe does not inherit systemd, so distros without systemd get it too")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        if "systemd" in inherits(stash, _file):
+            return []
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Function.CLASSIFIER):
+            if i.FuncName != "do_install" or i.Origin.endswith(".bbclass"):
+                continue
+            body = i.FuncBodyStripped
+            if re.search(r"install\b[^\n]*\.(service|socket|timer)\b", body) and "DISTRO_FEATURES" not in body:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{TASK}", i.FuncName))
+        return res
+
+
+class CveVersionRepeatsPv(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.cve-version", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message='CVE_VERSION = "{V}" repeats the version, and goes stale on the next upgrade: drop it, or derive it from PV')
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        version = file_version(_file)
+        return [f for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                             attribute=Variable.ATTR_VAR, attributeValue="CVE_VERSION")
+                if version and not i.SubItems and i.VarValueStripped == version
+                for f in self.finding(i.Origin, i.InFileLine, self.Msg.replace("{V}", version))]
+
+
+class PendingButSubmitted(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.pending-submitted", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{FILE} says Pending, but its header links a submission ({URL}): Submitted [URL]")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for path, text, item in patches(stash, _file):
+            header = text.split("\n---\n")[0].split("\ndiff --git")[0]
+            if not re.search(r"^Upstream-Status:\s*Pending", header, re.M):
+                continue
+            m = re.search(r"https?://\S+/(pull/\d+|-/merge_requests/\d+)|https?://lore\.kernel\.org/\S+", header)
+            if m:
+                res += self.finding(item.Origin, item.InFileLine,
+                                    self.Msg.replace("{FILE}", os.path.basename(path)).replace("{URL}", m.group(0)))
+        return res

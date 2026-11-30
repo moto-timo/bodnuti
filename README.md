@@ -45,7 +45,8 @@ layerindex-web and error-report-web:
 - **trivy**: known vulnerabilities in the application's dependency pins.
 
 Each checker runs on the tree before and after the series, so existing
-problems are not blamed on the author. See [`designs/DESIGN.md`](designs/DESIGN.md)
+problems are not blamed on the author. Every check, with its id and its test, is in
+[`docs/CHECKS.md`](docs/CHECKS.md). See [`designs/DESIGN.md`](designs/DESIGN.md)
 for the design and [`docs/STATUS.md`](docs/STATUS.md) for the current state.
 
 ## Usage

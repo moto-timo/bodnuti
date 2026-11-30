@@ -371,6 +371,18 @@ mod tests {
              EXTRA_OECONF = \"--with-foo=${RECIPE_SYSROOT}/usr\"\n\
              do_configure:prepend() {\n    sed -i -e 's/a/b/' ${S}/configure.ac\n}\n",
         );
+        write(
+            "recipes/r/r_2.1.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             RDEPENDS:${PN} += \"glibc-utils locale-base-en-us\"\n\
+             RDEPENDS:${PN}:append:libc-glibc = \" glibc-gconv-utf-16\"\n\
+             CVE_VERSION = \"2.1\"\nSRC_URI = \"file://fix.patch\"\n\
+             do_install() {\n    install -m 0644 ${WORKDIR}/r.service ${D}${systemd_system_unitdir}\n}\n",
+        );
+        write(
+            "recipes/r/r/fix.patch",
+            "Subject: x\n\nSent: https://github.com/o/r/pull/12\n\nUpstream-Status: Pending\n---\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -384,6 +396,7 @@ mod tests {
                     "recipes/g/gst_1.0.bb".into(),
                     "recipes/p/p_1.0.bb".into(),
                     "recipes/q/q_1.0.bb".into(),
+                    "recipes/r/r_2.1.bb".into(),
                 ],
             )
             .unwrap();
@@ -434,6 +447,15 @@ mod tests {
                 "bodnuti.sed-build-files",
                 "bodnuti.sysroot-paths",
                 "bodnuti.tool-depends"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/r/r_2.1.bb"),
+            [
+                "bodnuti.cve-version",
+                "bodnuti.glibc",
+                "bodnuti.pending-submitted",
+                "bodnuti.systemd-units"
             ]
         );
         assert!(is_style("bodnuti.git-tag"));
