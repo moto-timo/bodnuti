@@ -383,6 +383,9 @@ pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
     }
 }
 
+/// The build diff's text when upstream's build files did not change.
+pub(crate) const UNCHANGED: &str = "upstream's build files did not change between the two versions";
+
 /// Files where upstream declares its build options and dependencies.
 const BUILD_FILES: [&str; 8] = [
     "meson_options.txt",
@@ -412,13 +415,12 @@ pub(crate) fn add_build_diff(ctx: &mut crate::context::PatchContext, repo: &Path
         match trees {
             Ok((o, n)) => {
                 let text = build_diff(repo, &o, &n);
-                if !text.is_empty() {
-                    ctx.add(
-                        "upstream-build-diff",
-                        &new,
-                        &crate::escalate::cut(&text, crate::context::FILE_CAP),
-                    );
-                }
+                let text = if text.is_empty() {
+                    UNCHANGED.to_string()
+                } else {
+                    crate::escalate::cut(&text, crate::context::FILE_CAP)
+                };
+                ctx.add("upstream-build-diff", &new, &text);
             }
             Err(e) => eprintln!(
                 "review: patch {}: upstream build diff of {new}: {e}",

@@ -1533,6 +1533,68 @@ pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
     )
 }
 
+/// Why a patch needs no model, or None: it only drops carried patches, or it only
+/// bumps a version whose upstream build files did not change, so what it
+/// does is for the checks alone (designs/PHASE4.md §11).
+pub(crate) fn needs_no_model(ctx: &PatchContext) -> Option<String> {
+    let changed: Vec<(&str, char, &str)> = {
+        let mut file = "";
+        let mut out = Vec::new();
+        for line in ctx.diff.lines() {
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                file = rest
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim_start_matches("b/");
+            } else if file.is_empty() || line.starts_with("+++ ") || line.starts_with("--- ") {
+                // The commit message before the first diff, as an
+                // upgrade's changelog in "- item" lines, is not code.
+                continue;
+            } else if let Some(t) = line.strip_prefix('+') {
+                out.push((file, '+', t));
+            } else if let Some(t) = line.strip_prefix('-') {
+                out.push((file, '-', t));
+            }
+        }
+        out
+    };
+    if changed.is_empty() {
+        return None;
+    }
+    // Dropping carried patches only: their files and SRC_URI entries. A
+    // removed DEPENDS or line of code can break others, so stays reviewed.
+    let drops_patch = |file: &str, text: &str| {
+        file.ends_with(".patch") || file.ends_with(".diff") || text.trim().starts_with("file://")
+    };
+    if changed
+        .iter()
+        .all(|(f, op, t)| *op == '-' && drops_patch(f, t))
+    {
+        return Some("model review skipped: the patch only drops carried patches".into());
+    }
+    let unchanged_upstream = ctx
+        .items
+        .iter()
+        .any(|i| i.kind == "upstream-build-diff" && i.text == crate::upstream::UNCHANGED);
+    let bump_line = |file: &str, op: char, text: &str| {
+        let t = text.trim();
+        let recipe = file.ends_with(".bb") || file.ends_with(".inc");
+        let version = ["SRCREV", "SRC_URI[", "PV "]
+            .iter()
+            .any(|k| t.starts_with(k))
+            || t.starts_with("PV=");
+        // Dropping a carried patch: its file, and its SRC_URI entry.
+        let dropped = op == '-'
+            && ((file.ends_with(".patch") || file.ends_with(".diff"))
+                || (recipe && t.starts_with("file://")));
+        (recipe && version) || dropped
+    };
+    (unchanged_upstream && changed.iter().all(|(f, op, t)| bump_line(f, *op, t))).then(|| {
+        "model review skipped: a version bump whose upstream build files did not change".into()
+    })
+}
+
 /// One patch through the layers after the checks: layer 3, layer 4 when
 /// the patch is risky, then the check pass. With `given`, the check pass
 /// judges those findings instead (for measuring it), and layers 3 and 4
@@ -1565,6 +1627,16 @@ pub fn pipeline(
         }
         _ => q,
     };
+    // A patch with nothing in it for a model is left to the checks.
+    if given.is_none()
+        && let Some(reason) = needs_no_model(&q.context)
+    {
+        return Ok(Review::without_answer(
+            q.context.index,
+            &client.model,
+            Outcome::Skipped { reason },
+        ));
+    }
     let r = match given {
         Some(r) => r,
         None => {
@@ -2154,6 +2226,61 @@ mod tests {
         assert_eq!(r.findings[0].finding.line, Some(1));
         assert!(r.dropped[0].contains("an absence confirmed without a tool"));
         assert!(seen.lock().unwrap()[1].contains("not there"));
+    }
+
+    #[test]
+    fn only_removals_and_plain_version_bumps_skip_the_model() {
+        let with = |diff: &str, unchanged: bool| {
+            let mut c = PatchContext {
+                diff: diff.into(),
+                ..Default::default()
+            };
+            if unchanged {
+                c.add(
+                    "upstream-build-diff",
+                    "x_1.1.bb",
+                    crate::upstream::UNCHANGED,
+                );
+            }
+            needs_no_model(&c)
+        };
+        let bump = "x: upgrade 1.0 -> 1.1\n\n- fixed a crash\n---\n\
+                    diff --git a/r/x_1.0.bb b/r/x_1.1.bb\nsimilarity index 90%\n\
+                    --- a/r/x_1.0.bb\n+++ b/r/x_1.1.bb\n\
+                    -SRCREV = \"aaaa\"\n+SRCREV = \"bbbb\"\n\
+                    -SRC_URI[sha256sum] = \"1\"\n+SRC_URI[sha256sum] = \"2\"\n\
+                    -           file://0001-fix.patch \\\n\
+                    diff --git a/r/x/0001-fix.patch b/r/x/0001-fix.patch\ndeleted file mode 100644\n\
+                    --- a/r/x/0001-fix.patch\n+++ /dev/null\n-Upstream-Status: Backport\n";
+        assert!(with(bump, true).is_some());
+        assert!(with(bump, false).is_none(), "upstream not compared");
+        let license = format!(
+            "{bump}diff --git a/r/x.inc b/r/x.inc\n-LIC_FILES_CHKSUM = \"a\"\n+LIC_FILES_CHKSUM = \"b\"\n"
+        );
+        assert!(
+            with(&license, true).is_none(),
+            "a license change is reviewed"
+        );
+        let new_patch = format!(
+            "{bump}diff --git a/r/x/0002-new.patch b/r/x/0002-new.patch\n+Upstream-Status: Pending\n"
+        );
+        assert!(
+            with(&new_patch, true).is_none(),
+            "a new carried patch is reviewed"
+        );
+        let removal = "diff --git a/r/y.bb b/r/y.bb\n--- a/r/y.bb\n+++ b/r/y.bb\n-    file://a.patch \\\n\
+                       diff --git a/r/y/a.patch b/r/y/a.patch\n--- a/r/y/a.patch\n+++ /dev/null\n-x\n";
+        assert!(
+            with(removal, false)
+                .unwrap()
+                .contains("only drops carried patches")
+        );
+        let dep = "diff --git a/r/y.bb b/r/y.bb\n-DEPENDS += \"z\"\n";
+        assert!(
+            with(dep, false).is_none(),
+            "a removed dependency is reviewed"
+        );
+        assert!(with("diff --git a/r/y.bb b/r/y.bb\n+DEPENDS += \"z\"\n", true).is_none());
     }
 
     #[test]

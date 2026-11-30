@@ -549,6 +549,25 @@ guessed a value (x265's `S`, the kernel's `deploydir`) must be refuted
 or not raised, clang and orc must stay, and the time a patch must not
 grow by more than a few seconds.
 
+## 11. Patches the model need not see (built)
+
+Model time is the cost: about 20 minutes a patch on one GPU. A patch
+whose every change a check covers goes to the checks only, with "model
+review skipped" and the reason on its page:
+
+- it only drops carried patches: their files and their SRC_URI
+  entries. A removed DEPENDS or line of code can break others, so it
+  stays reviewed;
+- it only bumps a version: SRCREV, SRC_URI checksums and PV in the
+  recipe, and dropped carried patches, and upstream's build files did
+  not change between the two versions (§7.3). A changed
+  LIC_FILES_CHKSUM, a new or refreshed carried patch, or a changed
+  build file keeps the review.
+
+Of the 303 patches queued on the live preview on 30 November, 2 only
+drop carried patches and 67 change only versions, so up to a fifth
+less model time, as far as upstream's build files are unchanged.
+
 ## 9. Questions
 
 1. Are classes 1 to 4 the right questions, or should the message
