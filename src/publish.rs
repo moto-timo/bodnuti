@@ -652,7 +652,7 @@ const STYLE: &str = r#"
      a sliver, so the wide ones go. */
   @media (max-width: 72rem) { .wide { display: none; }
     table.index { table-layout: auto; } table.index th { width: auto !important; }
-    table.index td.when { white-space: normal; } }
+    table.index td.when, table.index td.result, table.index td.model { white-space: normal; } }
 "#;
 
 /// The page frame. `root` is the relative path back to the site root;
