@@ -648,7 +648,9 @@ const STYLE: &str = r#"
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
   dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   footer { margin-top: 2.5rem; font-size: .85rem; color: var(--muted); }
-  @media (max-width: 40rem) { .wide { display: none; }
+  /* The fixed columns take about 62rem; below 72rem the series would get
+     a sliver, so the wide ones go. */
+  @media (max-width: 72rem) { .wide { display: none; }
     table.index { table-layout: auto; } table.index th { width: auto !important; }
     table.index td.when { white-space: normal; } }
 "#;
@@ -709,7 +711,7 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
     }
     body.push_str(
         "<th class=\"subject\">Series</th><th class=\"wide author\">Author</th>\
-         <th class=\"result\">Result</th><th class=\"wide model\">Model review</th>\
+         <th class=\"result\">Result</th><th class=\"model\">Model review</th>\
          <th class=\"wide applied\">Upstream</th></tr>\n",
     );
     for row in rows {
@@ -742,7 +744,7 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
-             <td class=\"result {class}\">{label}</td><td class=\"wide model\">{}</td>\
+             <td class=\"result {class}\">{label}</td><td class=\"model\">{}</td>\
              <td class=\"wide applied\">{}</td></tr>",
             match row.model {
                 None => "&ndash;".to_string(),
@@ -1620,10 +1622,10 @@ mod tests {
         };
         let rows = [row(None), row(Some(0)), row(Some(2))];
         let html = index_page_of(&rows.iter().collect::<Vec<_>>(), Some("l"), "now");
-        assert!(html.contains("<th class=\"wide model\">Model review</th>"));
+        assert!(html.contains("<th class=\"model\">Model review</th>"));
         for cell in ["&ndash;", "no findings", "2 findings"] {
             assert!(
-                html.contains(&format!("<td class=\"wide model\">{cell}</td>")),
+                html.contains(&format!("<td class=\"model\">{cell}</td>")),
                 "{cell}"
             );
         }
