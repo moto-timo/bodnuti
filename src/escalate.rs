@@ -110,7 +110,14 @@ pub fn release(repo: &Path, commit: &str) {
 }
 
 /// Every tool, by the name a config's `tools` lists it.
-pub(crate) const TOOLS: &[&str] = &["grep", "show", "log", "upstream_grep", "upstream_show"];
+pub(crate) const TOOLS: &[&str] = &[
+    "grep",
+    "show",
+    "log",
+    "upstream_grep",
+    "upstream_show",
+    "upstream_commit",
+];
 
 /// The tools as the prompts of the check pass and layer 4 name them.
 pub(crate) fn tools_text(on: &[String]) -> String {
@@ -177,6 +184,12 @@ impl Tools<'_> {
                 &["recipe", "pattern"],
             ),
             tool(
+                "upstream_commit",
+                "For a carried .patch file (a path in the tree) whose Upstream-Status is a Backport with a commit URL: whether its hunks are that upstream commit's, upstream's diff when they are not, and upstream's trailers it lacks.",
+                json!({"patch": {"type": "string"}}),
+                &["patch"],
+            ),
+            tool(
                 "upstream_show",
                 "A file of the upstream source of a recipe (a .bb path in the tree), at its version, such as meson_options.txt or configure.ac.",
                 json!({"recipe": {"type": "string"}, "path": {"type": "string"}}),
@@ -213,6 +226,9 @@ impl Tools<'_> {
                     Err(e) => format!("no upstream source: {e}"),
                 }
             }
+            "upstream_commit" => crate::upstream::commit(self.repo, self.commit, text("patch"))
+                .map(|t| cut(&t, FILE_CAP))
+                .unwrap_or_else(|e| format!("no upstream commit: {e}")),
             _ => format!("no tool named {:?}", cut(name, 40)),
         }
     }
@@ -443,7 +459,7 @@ mod tests {
         let offered = |on: &[String]| Tools::schema(on).as_array().unwrap().len();
         assert_eq!(offered(&local), 3);
         let all: Vec<String> = TOOLS.iter().map(|t| t.to_string()).collect();
-        assert_eq!(offered(&all), 5);
+        assert_eq!(offered(&all), 6);
     }
 
     #[test]

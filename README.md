@@ -82,7 +82,9 @@ are in [`config/review/`](config/review/): Qwen3.8 on your own GPU
 (`glm-hosted.toml`). Pick one with `--review-config`. `tools` in a profile lists the
 check pass's and layer 4's read-only tools one by one, by default
 `grep`, `show` and `log`; `upstream_grep` and `upstream_show` fetch a
-recipe's upstream source over the network.
+recipe's upstream source over the network, and `upstream_commit` the
+commit a carried Backport names, whose comparison with the patch then
+also goes into every review request.
 
 Or a model of your own, which sends no key:
 

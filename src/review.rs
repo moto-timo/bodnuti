@@ -1257,13 +1257,14 @@ const HEADROOM_TOKENS: usize = 2048;
 /// version, the series, the docs, BitBake's values, and last the files
 /// the patch touches.
 /// The patch itself always stays.
-const DROP_FIRST: [&str; 8] = [
+const DROP_FIRST: [&str; 9] = [
     "class",
     "require",
     "grep",
     "previous-version",
     "series",
     "docs",
+    "upstream-commit",
     "bitbake",
     "file",
 ];
@@ -1550,6 +1551,22 @@ pub fn pipeline(
     given: Option<Review>,
     deadline: Instant,
 ) -> Result<Review, CallError> {
+    // With the upstream tools on, each carried Backport goes to the model
+    // with what bodnuti found upstream (designs/PHASE4.md §7), so layer 3
+    // sees a backport untrue to its commit without a tool of its own.
+    let with_upstream;
+    let q = match q.repo.as_deref() {
+        Some(repo)
+            if checker.tools.iter().any(|t| t == "upstream_commit")
+                && crate::escalate::is_sha(&q.context.commit) =>
+        {
+            let mut c = q.clone();
+            crate::upstream::add_commits(&mut c.context, repo);
+            with_upstream = c;
+            &with_upstream
+        }
+        _ => q,
+    };
     let r = match given {
         Some(r) => r,
         None => {

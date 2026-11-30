@@ -333,6 +333,18 @@ which tags contain it.
 Measured on the replay's two class 5 cases, then on every backport of
 a month of the lists, counting fetch failures and time per patch.
 
+Built on 30 November 2026 (`upstream::commit`), smaller than the above:
+no fetch of the repository, so no branches or tags yet. bodnuti
+downloads the commit's `.patch` (GitHub, GitLab, cgit; a full hash
+only; a host the layer fetches from), compares `git patch-id` with the
+carried patch, and gives upstream's diff of the files the backport
+changes, the files it leaves out, and upstream's trailers it lacks.
+With `upstream_commit` among the check pass's tools this goes into the
+request of every patch that carries a Backport, and the check pass can
+call it as a tool. On libjitterentropy 3.7.0 it reports that the
+hunks differ and that upstream also changed two files the backport
+leaves out.
+
 ### 7.1 Upstream source for the recipe (built)
 
 The check pass's votes on orc's hotdoc knob refuted a true finding by

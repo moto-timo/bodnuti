@@ -249,6 +249,228 @@ fn tarball(repo: &Path, url: &str, sha256: &str) -> Result<String, String> {
     Ok(tree)
 }
 
+/// The upstream commit a carried patch's `Upstream-Status: Backport
+/// [URL]` names, against the patch (designs/PHASE4.md §7): whether the
+/// hunks are the same, and the commit's diff when they are not, with the
+/// trailers upstream has that the carried patch lacks.
+pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, String> {
+    let carried = blob(repo, commit, patch).ok_or("no such file")?;
+    let url = carried
+        .lines()
+        .find_map(|l| {
+            let rest = l.trim().strip_prefix("Upstream-Status:")?.trim();
+            let rest = rest.strip_prefix("Backport")?;
+            let start = rest.find("http")?;
+            Some(
+                rest[start..]
+                    .split([']', ' ', ',', ';'])
+                    .next()?
+                    .to_string(),
+            )
+        })
+        .ok_or("no Upstream-Status: Backport with a URL")?;
+    let (raw, hash) = patch_url(&url)?;
+    known_host(repo, commit, host(&raw)?)?;
+    let name = format!("{REF}commit-{hash}");
+    let upstream = match git::run(repo, &["cat-file", "-p", &name]) {
+        Ok(text) => text,
+        Err(_) => {
+            let text = download(&raw)?;
+            let oid = git::command(repo)
+                .args(["hash-object", "-w", "--stdin"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .ok()
+                .and_then(|mut c| {
+                    use std::io::Write;
+                    c.stdin.take()?.write_all(text.as_bytes()).ok()?;
+                    c.wait_with_output().ok()
+                })
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .ok_or("could not keep the commit")?;
+            let _ = git::run(repo, &["update-ref", &name, &oid]);
+            text
+        }
+    };
+    let same = match (patch_id(repo, &carried), patch_id(repo, &upstream)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    };
+    let subject = upstream
+        .lines()
+        .find_map(|l| l.strip_prefix("Subject: "))
+        .unwrap_or("?");
+    let mut out = format!("Upstream commit {hash}: {subject}\n");
+    let missing: Vec<&str> = trailers(&upstream)
+        .into_iter()
+        .filter(|t| !carried.contains(t))
+        .collect();
+    if same {
+        out.push_str("The carried hunks are upstream's: the same patch-id.\n");
+    } else {
+        out.push_str("The carried hunks differ from upstream's. ");
+        let diff = upstream
+            .find("\ndiff --git")
+            .map_or("", |i| &upstream[i + 1..]);
+        // Upstream's diff for the files the backport changes; the others
+        // by name, so a long commit does not crowd out what matters.
+        let carried_files: Vec<&str> = carried
+            .lines()
+            .filter_map(|l| l.strip_prefix("+++ b/"))
+            .collect();
+        let (mut mine, mut others) = (String::new(), Vec::new());
+        for section in diff.split("\ndiff --git ").filter(|s| !s.is_empty()) {
+            let section = section.strip_prefix("diff --git ").unwrap_or(section);
+            let file = section
+                .split_whitespace()
+                .nth(1)
+                .and_then(|b| b.strip_prefix("b/"))
+                .unwrap_or("");
+            if carried_files.contains(&file) {
+                mine.push_str(&format!("diff --git {section}\n"));
+            } else if !file.is_empty() {
+                others.push(file);
+            }
+        }
+        out.push_str("Upstream's diff of the files the backport changes:\n");
+        out.push_str(&mine);
+        if !others.is_empty() {
+            out.push_str(&format!(
+                "Upstream also changes, and the backport does not: {}\n",
+                others.join(", ")
+            ));
+        }
+    }
+    if !missing.is_empty() {
+        out.push_str(&format!(
+            "\nUpstream's trailers the carried patch lacks:\n{}\n",
+            missing.join("\n")
+        ));
+    }
+    Ok(out)
+}
+
+/// Adds, for each carried patch the diff adds or changes, what
+/// `commit()` finds upstream, as an "upstream-commit" item.
+pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
+    let patches: Vec<String> = ctx
+        .diff
+        .lines()
+        .filter_map(|l| l.strip_prefix("+++ b/"))
+        .filter(|p| p.ends_with(".patch") || p.ends_with(".diff"))
+        .map(String::from)
+        .collect();
+    for p in patches {
+        match commit(repo, &ctx.commit, &p) {
+            Ok(text) => ctx.add(
+                "upstream-commit",
+                &p,
+                &crate::escalate::cut(&text, crate::context::FILE_CAP),
+            ),
+            // Most carried patches are no Backport with a URL: not news.
+            Err(e) if e.starts_with("no Upstream-Status") => {}
+            Err(e) => eprintln!("review: patch {}: upstream commit of {p}: {e}", ctx.index),
+        }
+    }
+}
+
+/// The `.patch` URL and the commit hash for a commit URL of GitHub, a
+/// GitLab instance or cgit, the forms most Backport lines use. Anything
+/// else, or a hash that is not 40 hex digits, is refused: the URL comes
+/// from the patch.
+fn patch_url(url: &str) -> Result<(String, String), String> {
+    let url = url.trim_end_matches(".patch").trim_end_matches('/');
+    let hex = |h: &str| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some((base, hash)) = url.split_once("/-/commit/")
+        && hex(hash)
+    {
+        return Ok((format!("{base}/-/commit/{hash}.patch"), hash.to_string()));
+    }
+    if let Some((base, query)) = url
+        .split_once("/commit/?id=")
+        .or_else(|| url.split_once("/commit?id="))
+    {
+        let hash = query.split('&').next().unwrap_or("");
+        if hex(hash) {
+            return Ok((format!("{base}/patch/?id={hash}"), hash.to_string()));
+        }
+    }
+    if let Some((base, hash)) = url.rsplit_once("/commit/")
+        && hex(hash)
+    {
+        return Ok((format!("{base}/commit/{hash}.patch"), hash.to_string()));
+    }
+    Err("the URL is not a commit URL with a full hash".into())
+}
+
+/// A small text download: a commit's patch.
+fn download(url: &str) -> Result<String, String> {
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+            "--max-filesize",
+            "5242880",
+            "--max-time",
+            "60",
+        ])
+        .arg(url)
+        .output()
+        .map_err(|_| "no curl")?;
+    if !out.status.success() {
+        return Err("the download failed".into());
+    }
+    String::from_utf8(out.stdout).map_err(|_| "the patch is not text".into())
+}
+
+/// `git patch-id --stable` of a patch's text: the same for the same
+/// hunks, whatever their line numbers or the message.
+fn patch_id(repo: &Path, text: &str) -> Option<String> {
+    let mut child = git::command(repo)
+        .args(["patch-id", "--stable"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    {
+        use std::io::Write;
+        child.stdin.take()?.write_all(text.as_bytes()).ok()?;
+    }
+    let out = child.wait_with_output().ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .map(String::from)
+}
+
+/// The trailer lines of a patch's message, before its diff.
+fn trailers(text: &str) -> Vec<&str> {
+    const KEYS: [&str; 7] = [
+        "Signed-off-by:",
+        "Reviewed-by:",
+        "Acked-by:",
+        "Tested-by:",
+        "Reported-by:",
+        "Link:",
+        "Fixes:",
+    ];
+    let end = text
+        .find("\n---\n")
+        .or_else(|| text.find("\ndiff --git"))
+        .unwrap_or(text.len());
+    text[..end]
+        .lines()
+        .map(str::trim)
+        .filter(|l| KEYS.iter().any(|k| l.starts_with(k)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +521,59 @@ mod tests {
             host("https://files.pythonhosted.org/p"),
             Ok("files.pythonhosted.org")
         );
+    }
+
+    #[test]
+    fn backport_urls_become_patch_urls() {
+        let h = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            patch_url(&format!("https://github.com/o/r/commit/{h}")).unwrap(),
+            (
+                format!("https://github.com/o/r/commit/{h}.patch"),
+                h.to_string()
+            )
+        );
+        assert_eq!(
+            patch_url(&format!("https://gitlab.com/g/s/r/-/commit/{h}"))
+                .unwrap()
+                .0,
+            format!("https://gitlab.com/g/s/r/-/commit/{h}.patch")
+        );
+        assert_eq!(
+            patch_url(&format!(
+                "https://git.kernel.org/pub/scm/x/y.git/commit/?id={h}"
+            ))
+            .unwrap()
+            .0,
+            format!("https://git.kernel.org/pub/scm/x/y.git/patch/?id={h}")
+        );
+        assert!(
+            patch_url("https://github.com/o/r/commit/0123abc").is_err(),
+            "short hash"
+        );
+        assert!(patch_url("https://github.com/o/r/pull/12").is_err());
+    }
+
+    #[test]
+    fn trailers_stop_at_the_diff() {
+        let text = "Subject: x\n\nLink: https://a\nSigned-off-by: A <a@x>\n---\n f | 1 +\ndiff --git a/f b/f\n+Signed-off-by: in code\n";
+        assert_eq!(
+            trailers(text),
+            ["Link: https://a", "Signed-off-by: A <a@x>"]
+        );
+    }
+
+    /// A live check against the network: BODNUTI_LIVE_REPO, _COMMIT and
+    /// _PATCH name a clone, its applied commit and a carried patch.
+    #[test]
+    #[ignore]
+    fn live_upstream_commit() {
+        let var = |k: &str| std::env::var(k).unwrap();
+        let out = commit(
+            Path::new(&var("BODNUTI_LIVE_REPO")),
+            &var("BODNUTI_LIVE_COMMIT"),
+            &var("BODNUTI_LIVE_PATCH"),
+        );
+        println!("{}", out.unwrap_or_else(|e| e));
     }
 }
