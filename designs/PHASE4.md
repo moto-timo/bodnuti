@@ -380,7 +380,10 @@ container (open).
 For a carried patch whose `Upstream-Status: Submitted [URL]` names a
 GitHub pull request or a GitLab merge request, bodnuti asks the host's
 API whether it was merged and as which commit; then the status could be
-Backport with that commit. GitHub's API without a token allows 60
+Backport with that commit. The URL may point anywhere, so bodnuti also
+fetches the request's diff and compares it with the carried hunks, as
+for a Backport: the same patch-id, or the request's diff of the files
+the patch changes and the files it leaves out. GitHub's API without a token allows 60
 requests an hour, enough for the few Submitted patches a day. A fact
 for now; a check once checks reach the network (§7.4).
 

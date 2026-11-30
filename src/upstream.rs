@@ -301,10 +301,6 @@ pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, S
             text
         }
     };
-    let same = match (patch_id(repo, &carried), patch_id(repo, &upstream)) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    };
     let subject = upstream
         .lines()
         .find_map(|l| l.strip_prefix("Subject: "))
@@ -314,42 +310,7 @@ pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, S
         .into_iter()
         .filter(|t| !carried.contains(t))
         .collect();
-    if same {
-        out.push_str("The carried hunks are upstream's: the same patch-id.\n");
-    } else {
-        out.push_str("The carried hunks differ from upstream's. ");
-        let diff = upstream
-            .find("\ndiff --git")
-            .map_or("", |i| &upstream[i + 1..]);
-        // Upstream's diff for the files the backport changes; the others
-        // by name, so a long commit does not crowd out what matters.
-        let carried_files: Vec<&str> = carried
-            .lines()
-            .filter_map(|l| l.strip_prefix("+++ b/"))
-            .collect();
-        let (mut mine, mut others) = (String::new(), Vec::new());
-        for section in diff.split("\ndiff --git ").filter(|s| !s.is_empty()) {
-            let section = section.strip_prefix("diff --git ").unwrap_or(section);
-            let file = section
-                .split_whitespace()
-                .nth(1)
-                .and_then(|b| b.strip_prefix("b/"))
-                .unwrap_or("");
-            if carried_files.contains(&file) {
-                mine.push_str(&format!("diff --git {section}\n"));
-            } else if !file.is_empty() {
-                others.push(file);
-            }
-        }
-        out.push_str("Upstream's diff of the files the backport changes:\n");
-        out.push_str(&mine);
-        if !others.is_empty() {
-            out.push_str(&format!(
-                "Upstream also changes, and the backport does not: {}\n",
-                others.join(", ")
-            ));
-        }
-    }
+    out.push_str(&compare(repo, &carried, &upstream, "upstream's"));
     if !missing.is_empty() {
         out.push_str(&format!(
             "\nUpstream's trailers the carried patch lacks:\n{}\n",
@@ -534,10 +495,16 @@ pub(crate) fn submitted(repo: &Path, commit: &str, patch: &str) -> Result<String
     let api = submission_api(&url).ok_or("not a pull or merge request URL")?;
     known_host(repo, commit, host(&url)?)?;
     let answer = download(&api)?;
-    Ok(merged(&answer).map_or_else(
-        || format!("The submission {url} is not merged upstream yet."),
-        |sha| format!("The submission {url} was merged upstream as commit {sha}: the status could be Backport with that commit."),
-    ))
+    let mut out = merged(&answer).map_or_else(
+        || format!("The submission {url} is not merged upstream yet.\n"),
+        |sha| format!("The submission {url} was merged upstream as commit {sha}: the status could be Backport with that commit.\n"),
+    );
+    // The URL may point anywhere: compare its code with the carried hunks.
+    match download(&format!("{}.diff", url.trim_end_matches('/'))) {
+        Ok(diff) => out.push_str(&compare(repo, &carried, &diff, "the submission's")),
+        Err(e) => out.push_str(&format!("The submission's diff is not known: {e}\n")),
+    }
+    Ok(out)
 }
 
 /// The API URL that tells whether a pull or merge request was merged.
@@ -657,6 +624,56 @@ fn build_diff(repo: &Path, old: &str, new: &str) -> String {
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", old, new, "--"];
     args.extend(specs.iter().map(String::as_str));
     git::run(repo, &args).unwrap_or_default()
+}
+
+/// Whether the carried patch's hunks are `other`'s (`whose`, such as
+/// "upstream's"): the same patch-id, or else `other`'s diff of the files
+/// the carried patch changes and the names of the files it leaves out.
+fn compare(repo: &Path, carried: &str, other: &str, whose: &str) -> String {
+    if let (Some(a), Some(b)) = (patch_id(repo, carried), patch_id(repo, other))
+        && a == b
+    {
+        return format!("The carried hunks are {whose}: the same patch-id.\n");
+    }
+    let diff = other.find("diff --git").map_or("", |i| &other[i..]);
+    // The diff of the files the carried patch changes; the others by
+    // name, so a long change does not crowd out what matters.
+    let carried_files: Vec<&str> = carried
+        .lines()
+        .filter_map(|l| l.strip_prefix("+++ b/"))
+        .collect();
+    let (mut mine, mut others) = (String::new(), Vec::new());
+    for section in diff.split("\ndiff --git ").filter(|s| !s.is_empty()) {
+        let section = section.strip_prefix("diff --git ").unwrap_or(section);
+        let file = section
+            .split_whitespace()
+            .nth(1)
+            .and_then(|b| b.strip_prefix("b/"))
+            .unwrap_or("");
+        if carried_files.contains(&file) {
+            mine.push_str(&format!("diff --git {section}\n"));
+        } else if !file.is_empty() {
+            others.push(file);
+        }
+    }
+    let mut out = format!(
+        "The carried hunks differ from {whose}. {} diff of the files the carried patch changes:\n{mine}",
+        capitalize(whose)
+    );
+    if !others.is_empty() {
+        out.push_str(&format!(
+            "{} also changes, and the carried patch does not: {}\n",
+            capitalize(whose.trim_end_matches("'s")),
+            others.join(", ")
+        ));
+    }
+    out
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// The `.patch` URL and the commit hash for a commit URL of GitHub, a
@@ -1059,6 +1076,37 @@ mod tests {
         assert_eq!(
             merged(r#"{"state": "opened", "merge_commit_sha": null}"#),
             None
+        );
+    }
+
+    #[test]
+    fn a_carried_patch_compared_with_another_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let carried = "Subject: x\n---\ndiff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n@@ -1 +1 @@\n-old\n+new\n";
+        let same = "From abc\n\ndiff --git a/a.c b/a.c\nindex 1..2\n--- a/a.c\n+++ b/a.c\n@@ -10 +10 @@\n-old\n+new\n";
+        assert!(
+            compare(dir.path(), carried, same, "the submission's")
+                .starts_with("The carried hunks are the submission's")
+        );
+        let other = "diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n@@ -1 +1 @@\n-old\n+newer\ndiff --git a/b.c b/b.c\n--- a/b.c\n+++ b/b.c\n@@ -1 +1 @@\n-x\n+y\n";
+        let text = compare(dir.path(), carried, other, "the submission's");
+        assert!(
+            text.starts_with("The carried hunks differ from the submission's."),
+            "{text}"
+        );
+        assert!(text.contains("+newer"), "{text}");
+        assert!(
+            text.contains("The submission also changes, and the carried patch does not: b.c"),
+            "{text}"
         );
     }
 }
