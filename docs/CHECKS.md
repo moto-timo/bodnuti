@@ -49,6 +49,7 @@ when oelint-adv is not installed).
 | `bodnuti.packageconfig-fields` | a `PACKAGECONFIG[x]` with the same option in both arms, or more than six fields | error |
 | `bodnuti.backport-source` | a `Backport` whose URL is a distribution's (Debian, Fedora, SUSE...), or that names no commit or version at all | warning |
 | `bodnuti.srcuri-duplicate` | `SRC_URI` naming an entry twice, or giving a parameter twice | warning |
+| `bodnuti.srcuri-missing-file` | a `file://` in `SRC_URI` with no such file in FILESPATH's directories beside the recipe | error |
 | `bodnuti.native-paths` | a `*_native` path variable in `EXTRA_OE*` of a target recipe | warning |
 | `bodnuti.git-tag` | a git URI in a release recipe without `tag=` | style |
 | `bodnuti.packageconfig-auto` | a `PACKAGECONFIG` flag with an empty enable or disable side (orc's hotdoc) | style |

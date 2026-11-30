@@ -402,6 +402,14 @@ mod tests {
             "Upstream-Status: Backport [https://sources.debian.org/patches/t/1.0/fix.patch]\n",
         );
         write("recipes/t/t/b.patch", "Upstream-Status: Backport\n");
+        write(
+            "recipes/u/u-native_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nSRC_URI = \"file://here.patch file://gone.patch\"\n",
+        );
+        write(
+            "recipes/u/u/here.patch",
+            "Upstream-Status: Inappropriate [oe specific]\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -418,6 +426,7 @@ mod tests {
                     "recipes/r/r_2.1.bb".into(),
                     "recipes/s/s_1.0.bb".into(),
                     "recipes/t/t_1.0.bb".into(),
+                    "recipes/u/u-native_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -458,7 +467,8 @@ mod tests {
                 "bodnuti.conditional-patch",
                 "bodnuti.license-spdx",
                 "bodnuti.overridable-defaults",
-                "bodnuti.python2"
+                "bodnuti.python2",
+                "bodnuti.srcuri-missing-file"
             ]
         );
         assert_eq!(
@@ -490,6 +500,11 @@ mod tests {
                 "bodnuti.packageconfig-fields",
                 "bodnuti.srcuri-duplicate"
             ]
+        );
+        // here.patch is found in u/, the directory of BPN u.
+        assert_eq!(
+            ids("recipes/u/u-native_1.0.bb"),
+            ["bodnuti.srcuri-missing-file"]
         );
         assert!(is_style("bodnuti.git-tag"));
     }

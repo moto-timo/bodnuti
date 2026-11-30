@@ -617,3 +617,40 @@ class NativePathInTarget(Rule):
             if m:
                 res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", i.VarName).replace("{NAT}", m.group(0)))
         return res
+
+
+class LocalFileMissing(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.srcuri-missing-file", severity="error",
+                         run_on=[Classification.RECIPE],
+                         message="SRC_URI names file://{NAME}, but no such file is beside the recipe: do_fetch fails")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        base = os.path.basename(_file)[:-3] if _file.endswith(".bb") else ""
+        if not base:
+            return []
+        pn, _, pv = base.partition("_")
+        # BPN, as bitbake.conf derives it: without -native, -cross, -crosssdk
+        # and the like, and without nativesdk-.
+        bpn = re.sub(r"-(native|nativesdk|cross|crosssdk|cross-canadian(-\S+)?|cross-\S+)$", "", pn)
+        bpn = re.sub(r"^nativesdk-", "", bpn)
+        here = os.path.dirname(_file)
+        # FILESPATH's directories for a recipe without FILESEXTRAPATHS.
+        dirs = [os.path.join(here, d) for d in (f"{bpn}-{pv}", bpn, f"{pn}-{pv}", pn, "files")] + [here]
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER):
+            if i.VarName in ("FILESEXTRAPATHS", "FILESPATH", "FILESOVERRIDES"):
+                return []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            if i.Origin != _file:
+                continue
+            for u in i.get_items():
+                if not u.startswith("file://"):
+                    continue
+                name = u[len("file://"):].split(";")[0]
+                if not name or "$" in name or "*" in name or name.startswith("/"):
+                    continue
+                if not any(os.path.exists(os.path.join(d, name)) for d in dirs):
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{NAME}", name))
+        return res
