@@ -50,6 +50,7 @@ when oelint-adv is not installed).
 | `bodnuti.packageconfig-auto` | a `PACKAGECONFIG` flag with an empty enable or disable side (orc's hotdoc) | style |
 | `bodnuti.conditional-patch` | a carried patch applied only under an override or condition | style |
 | `bodnuti.sed-build-files` | `sed -i` on configure, Makefiles, CMakeLists.txt or meson.build | style |
+| `bodnuti.strip-reason` | `INHIBIT_PACKAGE_STRIP`, `_DEBUG_SPLIT` or `INHIBIT_SYSROOT_STRIP` set without a comment above it | style |
 
 ## bodnuti's checks in Rust
 
@@ -59,6 +60,8 @@ when oelint-adv is not installed).
 | `bodnuti.metadata.line-length` | an added line over 200 characters, as patchtest | `metadata::tests::reports_the_long_line_patchtest_failed`, `a_wrapped_line_is_fine` |
 | `bodnuti.metadata.license-update` | a changed `LIC_FILES_CHKSUM` without `License-Update:` in the commit | `reports_the_license_change_patchtest_failed`, `a_license_update_tag_explains_the_change`, `a_changed_checksum_on_a_continuation_line_counts`, `a_new_recipe_or_a_moved_value_is_not_a_change` |
 | `bodnuti.metadata.cve-check-ignore` | an added `CVE_CHECK_IGNORE` after kirkstone | `reports_added_cve_check_ignore`, `kirkstone_and_dunfell_still_use_cve_check_ignore` |
+| `bodnuti.metadata.version-lowered` | a recipe renamed to a version that sorts lower (as dpkg compares) with no `PE` in the change; reverts excepted | `metadata::tests::a_lowered_version_without_pe_is_reported`, `versions_compare_as_dpkg_does` |
+| `bodnuti.metadata.placeholder-identity` | a `From:` or `Signed-off-by:` in a carried patch with a placeholder identity (`@example.com`, `root@localhost`, OE Builder) | `metadata::tests::a_carried_patch_names_people` |
 | `bodnuti.srcuri.leftover-file` | a patch file dropped from `SRC_URI` but left in the layer | `srcuri::tests::*` |
 | `bodnuti.bitbake.parse` | with `BODNUTI_BITBAKE`, a recipe that no longer parses after the patch | `bitbake::tests::a_changed_value_shows_what_it_was` (the rendered error) |
 

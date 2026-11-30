@@ -47,6 +47,8 @@ const STYLE: &[&str] = &[
     // A sed of a build file substituting a value only known at build
     // time is accepted; libgcc and libmd do so.
     "bodnuti.sed-build-files",
+    // A comment usually says why; go-common.inc does without.
+    "bodnuti.strip-reason",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -383,6 +385,11 @@ mod tests {
             "recipes/r/r/fix.patch",
             "Subject: x\n\nSent: https://github.com/o/r/pull/12\n\nUpstream-Status: Pending\n---\n",
         );
+        write(
+            "recipes/s/s_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nINHIBIT_PACKAGE_STRIP = \"1\"\n\
+             # firmware blobs stay as shipped\nINHIBIT_PACKAGE_DEBUG_SPLIT = \"1\"\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -397,6 +404,7 @@ mod tests {
                     "recipes/p/p_1.0.bb".into(),
                     "recipes/q/q_1.0.bb".into(),
                     "recipes/r/r_2.1.bb".into(),
+                    "recipes/s/s_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -458,6 +466,7 @@ mod tests {
                 "bodnuti.systemd-units"
             ]
         );
+        assert_eq!(ids("recipes/s/s_1.0.bb"), ["bodnuti.strip-reason"]);
         assert!(is_style("bodnuti.git-tag"));
     }
 

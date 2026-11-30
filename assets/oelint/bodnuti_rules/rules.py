@@ -489,3 +489,30 @@ class PendingButSubmitted(Rule):
                 res += self.finding(item.Origin, item.InFileLine,
                                     self.Msg.replace("{FILE}", os.path.basename(path)).replace("{URL}", m.group(0)))
         return res
+
+
+class StripWithoutReason(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.strip-reason", severity="info",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{VAR} is set without a comment saying why: say why the binaries must not be stripped")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for var in ("INHIBIT_PACKAGE_STRIP", "INHIBIT_PACKAGE_DEBUG_SPLIT", "INHIBIT_SYSROOT_STRIP"):
+            for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                       attribute=Variable.ATTR_VAR, attributeValue=var):
+                if i.VarValueStripped != "1":
+                    continue
+                try:
+                    with open(i.Origin, encoding="utf-8") as f:
+                        before = f.read().splitlines()[:max(i.InFileLine - 1, 0)]
+                except (OSError, UnicodeDecodeError):
+                    continue
+                # A comment above it, past the other INHIBIT_* lines of the
+                # same block (go-runtime.inc sets three together).
+                while before and before[-1].lstrip().startswith("INHIBIT_"):
+                    before.pop()
+                if not any(l.lstrip().startswith("#") for l in before[-2:]):
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", var))
+        return res
