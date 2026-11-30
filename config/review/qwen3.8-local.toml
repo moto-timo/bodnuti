@@ -5,6 +5,7 @@
 [review]
 endpoint = "http://localhost:11434/v1"
 model = "bodnuti-qwen3.8-27b-48k-text"
+seed = 1                     # same request, same answer
 verify = true                # the check pass
 context_tokens = 49152       # the num_ctx of the Modelfile
 max_tokens = 16000           # Qwen3.8 thinks 1,000-7,500 tokens at medium
@@ -16,6 +17,7 @@ branches = ["master"]        # stable backports get the checks only
 [review.check]
 endpoint = "http://localhost:11434/v1"
 model = "bodnuti-qwen3.8-27b-48k-text"
+seed = 1                     # same request, same answer
 verify = true
 tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]   # upstream_* fetch over the network
 context_tokens = 49152

@@ -85,6 +85,12 @@ pub struct ReviewConfig {
     /// decoding (0), which makes them reason in loops.
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// The sampling seed: the same request then gets the same answer from
+    /// a local server, so a run can be repeated and two settings compared
+    /// without chance deciding. Unset: a new draw each time. With
+    /// `samples` above 1 every sample gets this seed, and so one answer.
+    #[serde(default)]
+    pub seed: Option<u64>,
     /// Text put before the system prompt. Qwen3.8 reads its reasoning
     /// level from such a line, which its chat template writes but Ollama
     /// does not: "Reasoning effort is set to xhigh. ..."
@@ -149,6 +155,7 @@ impl ReviewConfig {
             reasoning_effort: None,
             retry_effort: None,
             temperature: None,
+            seed: None,
             system_prefix: None,
             tools: default_tools(),
             branches: Vec::new(),
@@ -465,6 +472,7 @@ pub struct Client {
     /// Seconds to wait after each HTTP 429 before asking again.
     rate_waits: Vec<u64>,
     temperature: Option<f32>,
+    seed: Option<u64>,
     system_prefix: Option<String>,
     pub(crate) tools: Vec<String>,
     agent: ureq::Agent,
@@ -507,6 +515,7 @@ impl Client {
         client.samples = config.samples.max(1);
         client.questions = config.questions;
         client.temperature = config.temperature;
+        client.seed = config.seed;
         client.system_prefix = config.system_prefix.clone();
         if let Some(t) = config
             .tools
@@ -549,6 +558,7 @@ impl Client {
             samples: 1,
             questions: false,
             temperature: None,
+            seed: None,
             system_prefix: None,
             tools: default_tools(),
             rate_waits: vec![5, 20, 60],
@@ -570,6 +580,9 @@ impl Client {
         }
         if let Some(t) = self.temperature {
             body["temperature"] = json!(t);
+        }
+        if let Some(s) = self.seed {
+            body["seed"] = json!(s);
         }
         if let Some(tools) = tools {
             // Structured output and tool calls do not mix on every server;
@@ -1869,6 +1882,7 @@ mod tests {
 
         let request: Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
         assert!(request.get("temperature").is_none(), "the model's own");
+        assert!(request.get("seed").is_none(), "a new draw");
         assert!(request.get("reasoning_effort").is_none());
         assert_eq!(request["response_format"]["type"], "json_schema");
         let user = request["messages"][1]["content"].as_str().unwrap();
@@ -2505,12 +2519,14 @@ mod tests {
     }
 
     #[test]
-    fn the_system_prefix_comes_first() {
+    fn the_system_prefix_comes_first_and_the_seed_is_sent() {
         let (url, seen) = stub(vec![ok(&answer(vec![]))]);
         let mut c = client(&url);
         c.system_prefix = Some("Reasoning effort is set to xhigh.".into());
+        c.seed = Some(7);
         review(&c, &ctx(), &[], None).unwrap();
         let sent: Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+        assert_eq!(sent["seed"], 7);
         assert_eq!(sent["messages"][0]["role"], "system");
         assert!(
             sent["messages"][0]["content"]
