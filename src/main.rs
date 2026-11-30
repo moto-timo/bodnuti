@@ -270,6 +270,9 @@ fn publish(args: PublishArgs) -> Result<()> {
     Ok(())
 }
 
+/// Series checked again per list and run when the checks changed.
+const RECHECKS_PER_RUN: usize = 12;
+
 /// Fetches and checks every routed, complete series on the list, oldest
 /// first, saving the state after each so a crash loses at most one check.
 fn check_ready(
@@ -294,12 +297,16 @@ fn check_ready(
         }
     }
     // An open series checked with older checks is checked again, so a new
-    // check reaches what is still under review. A landed one stays.
+    // check reaches what is still under review. A landed one stays. A few
+    // a run, so a new check does not hold the pages back for hours.
+    let mut again = 0;
     for r in state.series.values_mut() {
-        if r.status == watch::Status::Checked
+        if again < RECHECKS_PER_RUN
+            && r.status == watch::Status::Checked
             && runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
         {
             r.status = watch::Status::Complete;
+            again += 1;
         }
     }
     let mut ready: Vec<(String, String)> = state
