@@ -853,7 +853,9 @@ fn check(args: CheckArgs) -> Result<Report> {
                             &series.branch_candidates(),
                         ) {
                             Ok(Some(v)) => {
-                                c.add("bitbake", "values", &v.text);
+                                if !v.text.is_empty() {
+                                    c.add("bitbake", "values", &v.text);
+                                }
                                 for (recipe, error) in v.broken {
                                     findings.push(Finding {
                                         tool: Tool::Bodnuti,
