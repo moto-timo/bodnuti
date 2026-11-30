@@ -3,7 +3,9 @@
 # come from a patch, and parsing them runs their Python.
 #
 # stdin: {"bitbake": dir, "build": dir, "tree": dir, "layers": [dir],
-#         "recipes": [path], "names": [variable]}
+#         "recipes": [path], "names": [variable], "features": [feature]}
+# Each recipe is parsed again without each of "features" in
+# DISTRO_FEATURES, and without all of them: variant "without x11".
 # stdout, last line: "BODNUTI-JSON: " + {"values": {path: {variant: {name:
 #         value}}}, "errors": {path: message}}
 import json
@@ -20,6 +22,8 @@ with open(os.path.join(build, "conf", "local.conf"), "w") as f:
     f.write('MACHINE = "qemux86-64"\nINHERIT:remove = "sanity"\nBB_NO_NETWORK = "1"\n')
 os.chdir(build)
 
+import bb.data  # noqa: E402
+import bb.parse  # noqa: E402
 import bb.tinfoil  # noqa: E402
 
 out = {"values": {}, "errors": {}}
@@ -51,6 +55,30 @@ try:
                     todo.append((v, t.parse_recipe_file("virtual:%s:%s" % (v, path), appends=False)))
                 for v, dv in todo:
                     variants[v] = {n: same_before_and_after(dv.getVar(dv.expand(n))) for n in req["names"]}
+                # A combination left out: the recipe without the distro
+                # features it tests for, one at a time and all together.
+                # The recipe's own DISTRO_FEATURES: the configuration's
+                # plus the backfilled ones (opengl, wayland, vulkan...).
+                base = (t.config_data.getVar("DISTRO_FEATURES") or "").split()
+                have = (d.getVar("DISTRO_FEATURES") or "").split()
+                present = [f for f in req.get("features", []) if f in have]
+                # One at a time, two at a time (vulkan without x11 and
+                # wayland), and all together.
+                drops = [[f] for f in present]
+                drops += [[a, b] for i, a in enumerate(present) for b in present[i + 1:]]
+                if len(present) > 2:
+                    drops.append(present)
+                for drop in drops:
+                    name = "without " + " ".join(drop)
+                    cd = bb.data.createCopy(t.config_data)
+                    cd.setVar("DISTRO_FEATURES", " ".join(f for f in base if f not in drop))
+                    # A backfilled feature is dropped by naming it here.
+                    cd.appendVar("DISTRO_FEATURES_BACKFILL_CONSIDERED", " " + " ".join(drop))
+                    try:
+                        dv = t.parse_recipe_file(path, appends=False, config_data=cd)
+                        variants[name] = {n: same_before_and_after(dv.getVar(dv.expand(n))) for n in req["names"]}
+                    except bb.parse.SkipRecipe as e:
+                        variants[name] = {"__skipped__": first_line(e)}
                 out["values"][path] = variants
             except Exception as e:  # a recipe that does not parse is a finding
                 out["errors"][path] = first_line(e)

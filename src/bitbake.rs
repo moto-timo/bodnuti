@@ -24,6 +24,8 @@ const TIMEOUT: &str = "120";
 const USERS: usize = 3;
 const NAMES: usize = 30;
 const VALUE_CAP: usize = 300;
+/// Distro features a recipe is parsed without, one at a time.
+const FEATURES: usize = 6;
 /// Always shown: what most false findings guessed.
 const ALWAYS: [&str; 5] = ["PACKAGECONFIG", "DEPENDS", "PACKAGES", "S", "LICENSE"];
 
@@ -67,6 +69,16 @@ pub fn values(
     for n in names_in(diff) {
         if !names.contains(&n) && names.len() < NAMES {
             names.push(n);
+        }
+    }
+    // The distro features the touched recipes test for, to parse them
+    // without each: a combination left out (designs/PHASE4.md §10.1).
+    let mut features: Vec<String> = Vec::new();
+    for r in recipes.iter().filter(|r| touched.contains(r)) {
+        for f in features_in(&crate::context::blob(tree, commit, r).unwrap_or_default()) {
+            if !features.contains(&f) && features.len() < FEATURES {
+                features.push(f);
+            }
         }
     }
     let tmp = tempfile::tempdir()?;
@@ -121,7 +133,9 @@ pub fn values(
     ] {
         let w = Worktree::add(tree, &tmp.path().join(state), &rev)?;
         let build = tmp.path().join(format!("build-{state}"));
-        parsed.push(parse(&w.dir, &recipes, &names, bitbake, oecore, &build)?);
+        parsed.push(parse(
+            &w.dir, &recipes, &names, &features, bitbake, oecore, &build,
+        )?);
     }
     let after = parsed.pop().unwrap_or_default();
     let before = parsed.pop().unwrap_or_default();
@@ -243,6 +257,40 @@ fn recipes(tree: &Path, commit: &str, touched: &[String]) -> Vec<String> {
     out
 }
 
+/// The distro features a recipe tests for: the words of the string that
+/// follows DISTRO_FEATURES on a line, as in
+/// `bb.utils.contains('DISTRO_FEATURES', 'x11 wayland', ...)` or
+/// `REQUIRED_DISTRO_FEATURES = "opengl"`.
+fn features_in(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some(at) = line.find("DISTRO_FEATURES") else {
+            continue;
+        };
+        let rest = &line[at + "DISTRO_FEATURES".len()..];
+        // The next quoted string that is not the variable's own quote.
+        let rest = rest.trim_start_matches(['\'', '"']);
+        let Some(open) = rest.find(['\'', '"']) else {
+            continue;
+        };
+        let quote = &rest[open..open + 1];
+        let body = &rest[open + 1..];
+        let Some(close) = body.find(quote) else {
+            continue;
+        };
+        for word in body[..close].split_whitespace() {
+            if word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !out.iter().any(|o| o == word)
+            {
+                out.push(word.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Variables the patch assigns, or reads as `${NAME}` or `getVar("NAME")`,
 /// on the lines it changes; an override is kept (`RDEPENDS:${PN}`).
 fn names_in(diff: &str) -> Vec<String> {
@@ -293,6 +341,7 @@ fn parse(
     dir: &Path,
     recipes: &[String],
     names: &[String],
+    features: &[String],
     bitbake: &Path,
     oecore: &Path,
     build: &Path,
@@ -305,7 +354,7 @@ fn parse(
         .collect();
     let input = json!({
         "bitbake": bitbake, "build": build, "tree": dir, "layers": layers,
-        "recipes": paths, "names": names,
+        "recipes": paths, "names": names, "features": features,
     });
     let mut cmd = sandbox(&[bitbake, oecore, dir], build)?;
     cmd.args(["timeout", TIMEOUT, "python3", "-I", "-c", HELPER])
@@ -508,6 +557,26 @@ fn render(
             .iter()
             .filter(|(v, _)| *v == "target")
             .chain(variants.iter().filter(|(v, _)| *v != "target"));
+        // A variant BitBake skips, as a recipe whose required distro
+        // feature is gone, says so once instead of a value per name.
+        for (variant, values) in order.clone() {
+            let Some(why) = values.get("__skipped__") else {
+                continue;
+            };
+            let was_skipped = before
+                .values
+                .get(r)
+                .and_then(|b| b.get(variant))
+                .is_some_and(|b| b.contains_key("__skipped__"));
+            let why = quote(why);
+            match (was_skipped, before.values.contains_key(r)) {
+                (false, true) => lines.push_str(&format!(
+                    "  ({variant}) skipped: {why} (before: not skipped)\n"
+                )),
+                _ if own => lines.push_str(&format!("  ({variant}) skipped: {why}\n")),
+                _ => {}
+            }
+        }
         for n in names {
             for (variant, values) in order.clone() {
                 let Some(v) = values.get(n) else { continue };
@@ -519,6 +588,36 @@ fn render(
                 } else {
                     format!("{n} ({variant})")
                 };
+                // Without a distro feature: only the words that go or come
+                // against the target, so a long DEPENDS stays short.
+                if variant.starts_with("without ")
+                    && let Some(Some(t)) = target.and_then(|t| t.get(n))
+                {
+                    let words =
+                        |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+                    let (t, v) = (words(t), words(v.as_deref().unwrap_or("")));
+                    let gone: Vec<&str> = t
+                        .iter()
+                        .filter(|w| !v.contains(w))
+                        .map(String::as_str)
+                        .collect();
+                    let new: Vec<&str> = v
+                        .iter()
+                        .filter(|w| !t.contains(w))
+                        .map(String::as_str)
+                        .collect();
+                    let mut change = Vec::new();
+                    if !gone.is_empty() {
+                        change.push(format!("drops {}", gone.join(" ")));
+                    }
+                    if !new.is_empty() {
+                        change.push(format!("adds {}", new.join(" ")));
+                    }
+                    if own && !change.is_empty() {
+                        lines.push_str(&format!("  {label}: {}\n", change.join(", ")));
+                    }
+                    continue;
+                }
                 let was = before
                     .values
                     .get(r)
@@ -635,6 +734,68 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, ["meta", "meta-python", "meta-oe"]);
+    }
+
+    #[test]
+    fn features_come_from_what_the_recipe_tests() {
+        let text = "PACKAGECONFIG ??= \"${@bb.utils.filter('DISTRO_FEATURES', 'x11 wayland vulkan', d)}\"\n\
+                    REQUIRED_DISTRO_FEATURES = \"opengl\"\n\
+                    RDEPENDS:${PN} += \"${@bb.utils.contains('DISTRO_FEATURES', 'systemd', 'foo', '', d)}\"\n\
+                    X = \"${@bb.utils.contains('DISTRO_FEATURES', '${PN}', 'a', '', d)}\"\n";
+        assert_eq!(
+            features_in(text),
+            ["x11", "wayland", "vulkan", "opengl", "systemd"]
+        );
+        assert!(features_in("DEPENDS = \"zlib\"\n").is_empty());
+    }
+
+    #[test]
+    fn a_variant_without_a_feature_shows_what_differs_or_a_skip() {
+        let vals = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, Option<String>> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), Some(v.to_string())))
+                .collect()
+        };
+        let mut after = Parsed::default();
+        after.values.insert(
+            "a.bb".into(),
+            [
+                (
+                    "target".to_string(),
+                    vals(&[("PACKAGECONFIG", "x11 vulkan")]),
+                ),
+                (
+                    "without x11".to_string(),
+                    vals(&[("PACKAGECONFIG", "vulkan")]),
+                ),
+                (
+                    "without opengl".to_string(),
+                    vals(&[("__skipped__", "missing required distro feature 'opengl'")]),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let text = render(
+            &["a.bb".into()],
+            &["a.bb".into()],
+            &["PACKAGECONFIG".into()],
+            &Parsed::default(),
+            &after,
+        );
+        assert!(
+            text.contains("  PACKAGECONFIG = \"x11 vulkan\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("  PACKAGECONFIG (without x11): drops x11\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("(without opengl) skipped: \"missing required distro feature 'opengl'\""),
+            "{text}"
+        );
     }
 
     #[test]

@@ -499,6 +499,19 @@ Built on 30 November 2026: `src/bitbake.rs` and
 `assets/bitbake_values.py`, on with `BODNUTI_BITBAKE`; on orc's patch the
 values took 7 s of a 28 s check, most of it two worktrees of OE-Core.
 
+### 10.1 A combination left out (built)
+
+Class 3 of §0.1, "vulkan without x11 or wayland fails to build", is a
+question of DISTRO_FEATURES. bodnuti reads which features a touched
+recipe tests for (`bb.utils.contains`, `filter`, REQUIRED_, ANY_OF_ and
+CONFLICT_DISTRO_FEATURES; at most six) and parses it again without each,
+without each pair and without all, dropping backfilled features through
+DISTRO_FEATURES_BACKFILL_CONSIDERED. Each variant shows only the words
+its values lose or gain against the target, or that BitBake skips it.
+On gstreamer1.0-plugins-bad's ANY_OF_DISTRO_FEATURES patch: without x11
+and wayland, PACKAGECONFIG keeps vulkan and the recipe is not skipped.
+About 3.7k characters and 7 s more for that recipe.
+
 The AutoBuilder joins later in two places: a failure bodnuti pins on a
 series confirms a model finding in that recipe (`outcomes.rs`, §6.1),
 and starts layer 4 for the series with the failing lines of the build
