@@ -33,11 +33,12 @@ only on patch files the series adds or whose header it changes.
 
 - **Severity:** warning
 - **Trigger:** `Upstream-Status: Backport` where the header or bracket shows
-  the change came from somewhere other than upstream's own repository:
-  another distribution (Debian, Fedora, RHEL, SUSE, Arch, Alpine), a bug
-  tracker attachment, an unmerged or rejected pull request, or a branch
-  that is not upstream's development branch. Also `Backport` with no
-  bracket, or with a bare commit hash and no URL.
+  the change came from somewhere other than upstream's own repository: a
+  bug tracker attachment, an unmerged or rejected pull request, or a
+  branch that is not upstream's development branch. (A distribution's URL,
+  a Backport with nothing after it, and a commit no release contains are
+  reported by `bodnuti.backport-source` and
+  `bodnuti.upstream.backport-unreleased`.)
 - **Problem:** a backport is a commit merged upstream. Anything else is
   `Submitted`, `Pending`, `Denied` or `Inactive-Upstream`. A bare hash does
   not say which repository holds it.

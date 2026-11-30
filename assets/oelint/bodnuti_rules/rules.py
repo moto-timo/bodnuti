@@ -516,3 +516,104 @@ class StripWithoutReason(Rule):
                 if not any(l.lstrip().startswith("#") for l in before[-2:]):
                     res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", var))
         return res
+
+
+class PackageconfigFieldsWrong(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.packageconfig-fields", severity="error",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="PACKAGECONFIG[{FLAG}] {WHY}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=FlagAssignment.CLASSIFIER):
+            if i.VarName != "PACKAGECONFIG" or not i.Flag:
+                continue
+            value = i.Value.strip().strip('"')
+            if "${@" in value:
+                continue
+            fields = [f.strip() for f in value.split(",")]
+            why = ""
+            if len(fields) > 6:
+                why = f"has {len(fields)} fields, at most 6: an extra comma shifts the ones after it"
+            elif len(fields) >= 2 and fields[0] and fields[0] == fields[1]:
+                why = "passes the same option to enable and disable: the knob does nothing"
+            if why:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{FLAG}", i.Flag).replace("{WHY}", why))
+        return res
+
+
+# Places a distribution keeps its patches: not upstream.
+DISTRO_HOSTS = re.compile(r"https?://(?:[\w.-]*\.)?(debian\.org|ubuntu\.com|launchpad\.net|fedoraproject\.org|"
+                          r"redhat\.com|opensuse\.org|suse\.com|archlinux\.org|alpinelinux\.org|gentoo\.org)/")
+
+
+class BackportFromElsewhere(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.backport-source", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{FILE} says Backport, but {WHY}: a Backport is a commit merged upstream")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for path, text, item in patches(stash, _file):
+            m = re.search(r"^Upstream-Status:\s*Backport\b(.*)$", text, re.M)
+            if not m:
+                continue
+            rest = m.group(1).strip()
+            why = ""
+            if DISTRO_HOSTS.search(rest):
+                why = "its URL is a distribution's, not upstream's"
+            elif not rest:
+                why = "it names no upstream commit or version"
+            if why:
+                res += self.finding(item.Origin, item.InFileLine,
+                                    self.Msg.replace("{FILE}", os.path.basename(path)).replace("{WHY}", why))
+        return res
+
+
+class DuplicateSrcUri(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.srcuri-duplicate", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="SRC_URI {WHAT}")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            uris = [u for u in i.get_items() if "://" in u]
+            seen = set()
+            for u in uris:
+                base = u.split(";")[0]
+                params = [p.split("=")[0] for p in u.split(";")[1:]]
+                if base in seen:
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", f"names {base} twice"))
+                seen.add(base)
+                twice = {p for p in params if params.count(p) > 1}
+                if twice:
+                    res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", f"gives {', '.join(sorted(twice))} twice in {base}"))
+        return res
+
+
+class NativePathInTarget(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.native-paths", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="{VAR} uses {NAT} in a target recipe: that is the build host's path, not the target's")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        # Native, cross and canadian recipes run on the build host.
+        name = os.path.basename(_file).split("_")[0]
+        if is_native(_file) or "cross" in name or "canadian" in name:
+            return []
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER):
+            if not i.VarName.startswith("EXTRA_OE") or i.Origin.endswith(".bbclass"):
+                continue
+            if any(s.startswith("class-native") or s.startswith("class-nativesdk") for s in i.SubItems):
+                continue
+            m = re.search(r"\$\{(\w+_native)\}", i.VarValue)
+            if m:
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", i.VarName).replace("{NAT}", m.group(0)))
+        return res

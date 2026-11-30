@@ -764,10 +764,6 @@ const RULES: &[(&str, &str)] = &[
         include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-patch-headers.md"),
     ),
     (
-        "rules-paths.md",
-        include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-paths.md"),
-    ),
-    (
         "rules-src-uri.md",
         include_str!("../plugins/bodnuti/skills/yocto-review-rules/rules/rules-src-uri.md"),
     ),

@@ -390,6 +390,18 @@ mod tests {
             "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nINHIBIT_PACKAGE_STRIP = \"1\"\n\
              # firmware blobs stay as shipped\nINHIBIT_PACKAGE_DEBUG_SPLIT = \"1\"\n",
         );
+        write(
+            "recipes/t/t_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             PACKAGECONFIG[x] = \"--with-x,--with-x,libx\"\n\
+             SRC_URI = \"file://a.patch file://b.patch file://a.patch\"\n\
+             EXTRA_OECONF = \"--with-libdir=${libdir_native}\"\n",
+        );
+        write(
+            "recipes/t/t/a.patch",
+            "Upstream-Status: Backport [https://sources.debian.org/patches/t/1.0/fix.patch]\n",
+        );
+        write("recipes/t/t/b.patch", "Upstream-Status: Backport\n");
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -405,6 +417,7 @@ mod tests {
                     "recipes/q/q_1.0.bb".into(),
                     "recipes/r/r_2.1.bb".into(),
                     "recipes/s/s_1.0.bb".into(),
+                    "recipes/t/t_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -421,6 +434,7 @@ mod tests {
             ids("recipes/b/boardid_1.15.0.bb"),
             [
                 "bodnuti.backport-hash",
+                "bodnuti.backport-source",
                 "bodnuti.cve-tag",
                 "bodnuti.git-tag",
                 "bodnuti.pv-redundant"
@@ -467,6 +481,16 @@ mod tests {
             ]
         );
         assert_eq!(ids("recipes/s/s_1.0.bb"), ["bodnuti.strip-reason"]);
+        assert_eq!(
+            ids("recipes/t/t_1.0.bb"),
+            [
+                "bodnuti.backport-source",
+                "bodnuti.backport-source",
+                "bodnuti.native-paths",
+                "bodnuti.packageconfig-fields",
+                "bodnuti.srcuri-duplicate"
+            ]
+        );
         assert!(is_style("bodnuti.git-tag"));
     }
 

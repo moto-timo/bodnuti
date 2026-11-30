@@ -32,10 +32,9 @@ conflicting knobs.
 ### PKGCFG-3 Fields in the wrong position
 
 - **Severity:** error
-- **Trigger:** a `PACKAGECONFIG[x]` value where the fields do not match
-  their meaning: the same option in both the enable and disable field, an
-  extra comma that shifts every later field, or a build dependency in the
-  fourth (`RDEPENDS`) field.
+- **Trigger:** a build dependency in the fourth (`RDEPENDS`) field of a
+  `PACKAGECONFIG[x]`. (The same option in both arms and too many fields
+  are reported by `bodnuti.packageconfig-fields`.)
 - **Problem:** the knob does nothing, or always does the same thing, or its
   library ends up a runtime dependency instead of a build dependency, so the
   build fails or the feature is silently off.

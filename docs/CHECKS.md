@@ -46,6 +46,10 @@ when oelint-adv is not installed).
 | `bodnuti.systemd-units` | `do_install` installs a unit file in a recipe that does not inherit systemd | warning |
 | `bodnuti.cve-version` | `CVE_VERSION` repeats the version | warning |
 | `bodnuti.pending-submitted` | a carried patch says `Pending` but its header links a pull request, merge request or lore post | warning |
+| `bodnuti.packageconfig-fields` | a `PACKAGECONFIG[x]` with the same option in both arms, or more than six fields | error |
+| `bodnuti.backport-source` | a `Backport` whose URL is a distribution's (Debian, Fedora, SUSE...), or that names no commit or version at all | warning |
+| `bodnuti.srcuri-duplicate` | `SRC_URI` naming an entry twice, or giving a parameter twice | warning |
+| `bodnuti.native-paths` | a `*_native` path variable in `EXTRA_OE*` of a target recipe | warning |
 | `bodnuti.git-tag` | a git URI in a release recipe without `tag=` | style |
 | `bodnuti.packageconfig-auto` | a `PACKAGECONFIG` flag with an empty enable or disable side (orc's hotdoc) | style |
 | `bodnuti.conditional-patch` | a carried patch applied only under an override or condition | style |

@@ -25,7 +25,6 @@ Read only the files for what the change touches, not all of them:
 | `LICENSE`, `LIC_FILES_CHKSUM` | `rules/rules-licensing.md` |
 | `CVE_STATUS`, `CVE_PRODUCT` | `rules/rules-cve.md` |
 | `PACKAGES`, package splits, ptest, `INSANE_SKIP` | `rules/rules-packaging.md` |
-| `do_install`, paths such as `/usr`, `/etc`, staging | `rules/rules-paths.md` |
 | compiler flags, `EXTRA_OE*`, `sed` on build files | `rules/rules-build-fixes.md` |
 | a `.bbclass` | `rules/rules-classes.md` |
 | a carried `.patch` or `.diff` file | `rules/rules-patch-headers.md` |
