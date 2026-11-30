@@ -363,6 +363,18 @@ September 2026, 235 fetch (median 0.3 s); 14 give no URL, 18 a pull
 request, an issue or another form that names no commit, and 4 fail on
 savannah and infraroot.
 
+### 7.4 The releases that contain a backport (built)
+
+For the commit a Backport names, bodnuti fetches the upstream
+repository's history as commits only (`--filter=tree:0`, no trees or
+files) into a cache beside the clone, and says which release tags
+contain it, or that none does and which branches do. A Backport of a
+commit no release contains should say Accepted. On libjitterentropy
+3.7.0's carried patch: no release tag contains it, only master. It is
+a fact in the request for now; since a fixed rule can decide it, it
+should become a check once checks can reach the network outside the
+container (open).
+
 ### 7.3 What an upgrade changes upstream (built)
 
 For a version upgrade, a recipe renamed to a new version, bodnuti

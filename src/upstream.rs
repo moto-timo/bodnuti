@@ -356,7 +356,127 @@ pub(crate) fn commit(repo: &Path, commit: &str, patch: &str) -> Result<String, S
             missing.join("\n")
         ));
     }
+    // Whether a release has it: a Backport of a commit no release
+    // contains is Accepted, not Backport (designs/PHASE4.md §7.4).
+    match clone_url(&url)
+        .ok_or_else(|| "no clone URL for this host".to_string())
+        .and_then(|c| {
+            let gitdir = git::run(repo, &["rev-parse", "--absolute-git-dir"])
+                .map_err(|_| "no git dir".to_string())?;
+            releases(
+                &Path::new(gitdir.trim()).join("bodnuti-upstream.git"),
+                &c,
+                &hash,
+            )
+        }) {
+        Ok(text) => out.push_str(&format!("\n{text}\n")),
+        Err(e) => out.push_str(&format!("\nWhich releases contain it is not known: {e}\n")),
+    }
     Ok(out)
+}
+
+/// The URL to clone for a commit URL: GitHub's and GitLab's repository,
+/// cgit's path before /commit. None for gitweb and anything else.
+fn clone_url(url: &str) -> Option<String> {
+    if let Some((base, _)) = url.split_once("/-/commit/") {
+        return Some(format!("{base}.git"));
+    }
+    if url.contains("://github.com/")
+        && let Some((base, _)) = url.split_once("/commit/")
+    {
+        return Some(format!("{base}.git"));
+    }
+    for key in ["/commit/?", "/commit?"] {
+        if let Some((base, _)) = url.split_once(key) {
+            return Some(base.to_string());
+        }
+    }
+    None
+}
+
+/// The release tags and branches of `clone` that contain `hash`, fetched
+/// as commits only (no trees, no files) into the bare repository `bare`.
+fn releases(bare: &Path, clone: &str, hash: &str) -> Result<String, String> {
+    if !bare.join("HEAD").is_file() {
+        std::fs::create_dir_all(bare).map_err(|e| e.to_string())?;
+        git::run(bare, &["init", "-q", "--bare"]).map_err(|_| "no cache repository")?;
+    }
+    let key: String = clone
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let refs = format!("refs/u/{key}");
+    let ok = Command::new("timeout")
+        .arg("300")
+        .arg("git")
+        .arg("-C")
+        .arg(bare)
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "fetch",
+            "-q",
+            "--filter=tree:0",
+            "--no-write-fetch-head",
+            "--",
+            clone,
+        ])
+        .arg(format!("+refs/tags/*:{refs}/tags/*"))
+        .arg(format!("+refs/heads/*:{refs}/heads/*"))
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return Err("the history fetch failed".into());
+    }
+    let full = git::run(
+        bare,
+        &["rev-parse", "--verify", "-q", &format!("{hash}^{{commit}}")],
+    )
+    .map_err(|_| "upstream has no such commit".to_string())?;
+    let contains = |kind: &str| -> Vec<String> {
+        git::run(
+            bare,
+            &[
+                "for-each-ref",
+                "--sort=creatordate",
+                "--contains",
+                full.trim(),
+                "--format=%(refname)",
+                &format!("{refs}/{kind}/"),
+            ],
+        )
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            l.rsplit_once(&format!("/{kind}/"))
+                .map(|(_, n)| n.to_string())
+        })
+        .collect()
+    };
+    let tags = contains("tags");
+    let heads = contains("heads");
+    Ok(if tags.is_empty() {
+        format!(
+            "No release tag contains it; the branches that do: {}",
+            if heads.is_empty() {
+                "none".to_string()
+            } else {
+                heads.join(", ")
+            }
+        )
+    } else {
+        let more = tags.len().saturating_sub(5);
+        format!(
+            "First release tags that contain it: {}{}",
+            tags.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )
+    })
 }
 
 /// Adds, for each carried patch the diff adds or changes, what
@@ -782,5 +902,50 @@ mod tests {
         for i in ctx.items.iter().filter(|i| i.kind == "upstream-build-diff") {
             println!("{}\n{}", i.path, i.text);
         }
+    }
+
+    #[test]
+    fn the_releases_that_contain_a_commit() {
+        let up = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(up.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "1"]);
+        git(&["tag", "v1.0"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "fix"]);
+        let fix = git(&["rev-parse", "HEAD"]);
+        let cache = tempfile::tempdir().unwrap();
+        let bare = cache.path().join("u.git");
+        let url = format!("file://{}", up.path().display());
+        let r = releases(&bare, &url, &fix).unwrap();
+        assert!(
+            r.starts_with("No release tag contains it; the branches that do: main"),
+            "{r}"
+        );
+        git(&["tag", "v1.1"]);
+        let r = releases(&bare, &url, &fix[..12]).unwrap();
+        assert_eq!(r, "First release tags that contain it: v1.1");
+        assert!(releases(&bare, &url, "0123456789ab").is_err());
+        assert_eq!(
+            clone_url("https://github.com/o/r/commit/abc1234").as_deref(),
+            Some("https://github.com/o/r.git")
+        );
+        assert_eq!(
+            clone_url("https://gitlab.gnome.org/g/r/-/commit/abc1234").as_deref(),
+            Some("https://gitlab.gnome.org/g/r.git")
+        );
+        assert_eq!(
+            clone_url("https://sourceware.org/git/gitweb.cgi?p=x;h=abc"),
+            None
+        );
     }
 }
