@@ -410,12 +410,30 @@ fn releases(bare: &Path, clone: &str, hash: &str) -> Result<String, String> {
     let tags = contains("tags");
     let heads = contains("heads");
     Ok(if tags.is_empty() {
+        // The main branch by name, the rest counted: a mirror may carry
+        // dozens of numbered helper branches.
+        let main: Vec<&str> = heads
+            .iter()
+            .map(String::as_str)
+            .filter(|h| ["master", "main"].contains(h))
+            .collect();
+        let shown = if main.is_empty() {
+            heads.iter().take(3).map(String::as_str).collect()
+        } else {
+            main
+        };
+        let more = heads.len() - shown.len();
         format!(
-            "No release tag contains it; the branches that do: {}",
-            if heads.is_empty() {
+            "No release tag contains it; the branches that do: {}{}",
+            if shown.is_empty() {
                 "none".to_string()
             } else {
-                heads.join(", ")
+                shown.join(", ")
+            },
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
             }
         )
     } else {
@@ -1106,10 +1124,11 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let bare = cache.path().join("u.git");
         let url = format!("file://{}", up.path().display());
+        git(&["branch", "1215766"]);
         let r = releases(&bare, &url, &fix).unwrap();
-        assert!(
-            r.starts_with("No release tag contains it; the branches that do: main"),
-            "{r}"
+        assert_eq!(
+            r,
+            "No release tag contains it; the branches that do: main and 1 more"
         );
         git(&["tag", "v1.1"]);
         let r = releases(&bare, &url, &fix[..12]).unwrap();
