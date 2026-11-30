@@ -196,6 +196,15 @@ openembedded-core and meta-openembedded master:
 - **Hunks without context lines** (dropped): 17 accepted patch files
   have them, oe-core's tar CVE-2026-5704 regression fix among them.
 
+
+Since 30 November 2026 these checks are oelint-adv rules of bodnuti's
+own (`assets/oelint/bodnuti_rules/`), passed with `--customrules`: a
+static test belongs in the static tool, cheaper than a model and
+reusable by anyone who runs oelint-adv. They are `bodnuti.pv`,
+`bodnuti.pv-redundant`, `bodnuti.git-tag` (style, not counted),
+`bodnuti.cve-tag` and `bodnuti.backport-hash`. The general rule: what a
+static test can decide cheaply goes there, and the model is kept for
+what needs the code understood.
 ## 3. Prior feedback (later)
 
 sashiko also has a stage that reads the review comments on v1 of a series

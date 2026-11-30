@@ -1,0 +1,139 @@
+"""bodnuti's own oelint-adv rules (designs/PHASE4.md §2): static checks that
+maintainers ask for again and again, loaded with --customrules. Each reads
+only the recipe and the patch files its SRC_URI names; no model."""
+import os
+import re
+from typing import List
+
+from oelint_parser.cls_item import Variable
+from oelint_parser.cls_stash import Stash
+
+from oelint_adv.cls_rule import Classification, Rule
+
+CVE = re.compile(r"CVE-\d{4}-\d{4,}")
+
+
+def file_version(path: str) -> str:
+    """The version a recipe's file name gives, 2.10.70 in foo_2.10.70.bb;
+    empty for foo_git.bb or no version."""
+    name = os.path.basename(path)
+    if not name.endswith(".bb") or "_" not in name:
+        return ""
+    version = name[:-3].rsplit("_", 1)[1]
+    return version if version[:1].isdigit() else ""
+
+
+def plain_pv(stash: Stash, _file: str) -> list:
+    """The PV assignments with = ?= ??= := and no override."""
+    items = stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                              attribute=Variable.ATTR_VAR, attributeValue="PV")
+    return [i for i in items if not i.SubItem and i.VarOp.strip() in ("=", "?=", "??=", ":=")]
+
+
+class PvContradictsFileName(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.pv", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="PV contradicts the version in the file name; the package is built with the wrong version")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        version = file_version(_file)
+        if not version:
+            return []
+        number = re.split(r"[^\d.]", version)[0] or version
+        res = []
+        for i in plain_pv(stash, _file):
+            literal = re.sub(r"\$\{[^}]*\}", "", i.VarValueStripped)
+            # A literal without a digit, as linux-yocto's "+git", says nothing.
+            if re.search(r"\d", literal) and number not in literal:
+                res += self.finding(i.Origin, i.InFileLine,
+                                    f'PV is set to "{i.VarValueStripped}", but the file name gives version {version}')
+        return res
+
+
+class PvRepeatsFileName(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.pv-redundant", severity="warning",
+                         run_on=[Classification.RECIPE],
+                         message="PV repeats the version the file name already sets; drop the line")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        version = file_version(_file)
+        return [f for i in plain_pv(stash, _file) if version and i.VarValueStripped == version
+                for f in self.finding(i.Origin, i.InFileLine)]
+
+
+class GitUriWithoutTag(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.git-tag", severity="info",
+                         run_on=[Classification.RECIPE],
+                         message="the git URI has no tag=: name the release tag, such as tag=v${PV}, so the fetcher checks SRCREV against it")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        version = file_version(_file)
+        if not version or "git" in version:
+            return []
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            for uri in i.get_items():
+                if not uri.startswith(("git://", "gitsm://")):
+                    continue
+                params = uri.split(";")[1:]
+                # name= marks one of several sources, as a kernel's metadata.
+                if not any(p.startswith(("tag=", "name=")) for p in params):
+                    res += self.finding(i.Origin, i.InFileLine)
+        return res
+
+
+def patches(stash: Stash, _file: str):
+    """Each patch file of the recipe, with its text and the SRC_URI item
+    that names it."""
+    uris = stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                             attribute=Variable.ATTR_VAR, attributeValue="SRC_URI")
+    for path in stash.GetFiles(_file, "*.patch") + stash.GetFiles(_file, "*.diff"):
+        item = next((u for u in uris if os.path.basename(path) in u.VarValue), None)
+        if item is None:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                yield path, f.read(), item
+        except (OSError, UnicodeDecodeError):
+            continue
+
+
+class CveTagNamesAnotherCve(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.cve-tag", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="the patch is named for {NAMED}, but its CVE: tag names {TAGGED}; cve-check counts the wrong CVE as fixed")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for path, text, item in patches(stash, _file):
+            named = CVE.findall(os.path.basename(path))
+            tagged = [c for line in text.splitlines() if line.startswith("CVE:") for c in CVE.findall(line)]
+            if named and tagged and not set(named) & set(tagged):
+                res += self.finding(item.Origin, item.InFileLine,
+                                    self.Msg.replace("{NAMED}", ", ".join(named)).replace("{TAGGED}", ", ".join(tagged)))
+        return res
+
+
+class BackportHashCutOff(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.backport-hash", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="the Backport URL's commit hash in {FILE} has {N} hexadecimal digits, not 40: it looks cut off")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for path, text, item in patches(stash, _file):
+            for line in text.splitlines():
+                m = re.match(r"\s*Upstream-Status:\s*Backport(.*)", line)
+                if not m:
+                    continue
+                h = re.search(r"(?:/commit/|[?&]id=|;h=|\?h=)([0-9a-fA-F]+)", m.group(1))
+                if h and 12 < len(h.group(1)) < 40:
+                    res += self.finding(item.Origin, item.InFileLine,
+                                        self.Msg.replace("{FILE}", os.path.basename(path)).replace("{N}", str(len(h.group(1)))))
+        return res

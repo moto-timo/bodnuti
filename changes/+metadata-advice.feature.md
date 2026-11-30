@@ -1,1 +1,0 @@
-**check:** A recipe that sets `PV` to the version its file name already gives is reported (`bodnuti.metadata.pv-redundant`), and a git URI added to a release recipe without `tag=` gets a style note that is not counted (`bodnuti.metadata.git-tag`): maintainers ask for both on new recipes and upgrades.

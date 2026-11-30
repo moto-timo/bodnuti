@@ -36,6 +36,9 @@ const SUPPRESSED: &[&str] = &["oelint.vars.homepageping", "oelint.bbclass.unders
 /// commits, October 2026); the rest made up about 470 of the 919 findings
 /// on the first 397 published series.
 const STYLE: &[&str] = &[
+    // Advice maintainers give often but not always: a fifth of merged git
+    // URIs have no tag.
+    "bodnuti.git-tag",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -197,9 +200,14 @@ impl Oelint {
             return Ok(Vec::new());
         }
         let out = tempfile::NamedTempFile::new()?;
+        let rules = custom_rules()?;
         let status = Command::new(&self.program)
             .current_dir(tree)
             .args(["--quiet", "--relpaths", "--release", &self.release])
+            .arg(format!(
+                "--customrules={}",
+                rules.path().join(RULES).display()
+            ))
             .args(extra)
             .args(["--outputformat", "gitlab-codequality", "--output"])
             .arg(out.path())
@@ -220,6 +228,24 @@ impl Oelint {
             .filter(|f| !suppressed(&f.check))
             .collect())
     }
+}
+
+/// bodnuti's own oelint-adv rules, a package oelint-adv imports by its
+/// directory name (designs/PHASE4.md §2).
+const RULES: &str = "bodnuti_rules";
+
+/// The rules written to a temporary directory for one run: they ship in
+/// the binary, so a check needs no file beside it.
+fn custom_rules() -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let pkg = dir.path().join(RULES);
+    std::fs::create_dir(&pkg)?;
+    std::fs::write(pkg.join("__init__.py"), "")?;
+    std::fs::write(
+        pkg.join("rules.py"),
+        include_str!("../assets/oelint/bodnuti_rules/rules.py"),
+    )?;
+    Ok(dir)
 }
 
 #[derive(Deserialize)]
@@ -280,6 +306,79 @@ fn parse(json: &str) -> Result<Vec<Finding>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// bodnuti's own rules, through the real oelint-adv when it is
+    /// installed (CI and the image have it; a bare checkout may not).
+    #[test]
+    fn the_custom_rules_find_what_maintainers_ask_for() {
+        let program = std::env::var("BODNUTI_OELINT").unwrap_or_else(|_| "oelint-adv".into());
+        if Command::new(&program).arg("--version").output().is_err() {
+            eprintln!("skipped: no {program}");
+            return;
+        }
+        let tree = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let p = tree.path().join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(
+            "recipes/b/boardid_1.15.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"git://github.com/x/b.git;protocol=https;branch=main \\\n\
+             file://CVE-2026-35093.patch file://fix.patch\"\n\
+             SRCREV = \"0123456789abcdef0123456789abcdef01234567\"\nPV = \"1.15.0\"\n",
+        );
+        write(
+            "recipes/b/boardid/CVE-2026-35093.patch",
+            "Upstream-Status: Backport\nCVE: CVE-2025-35093\n",
+        );
+        write(
+            "recipes/b/boardid/fix.patch",
+            "Upstream-Status: Backport [https://github.com/x/y/commit/0123456789abcdef0123]\n",
+        );
+        write(
+            "recipes/c/python3-construct_2.10.70.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"git://github.com/c/c.git;protocol=https;branch=main;tag=v${PV}\"\nPV = \"1.0+git\"\n",
+        );
+        let o = Oelint {
+            program,
+            release: "latest".into(),
+        };
+        let found = o
+            .lint_files(
+                tree.path(),
+                &[
+                    "recipes/b/boardid_1.15.0.bb".into(),
+                    "recipes/c/python3-construct_2.10.70.bb".into(),
+                ],
+            )
+            .unwrap();
+        let ids = |file: &str| -> Vec<&str> {
+            let mut v: Vec<&str> = found
+                .iter()
+                .filter(|f| f.file.as_deref() == Some(file) && f.check.starts_with("bodnuti."))
+                .map(|f| f.check.as_str())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            ids("recipes/b/boardid_1.15.0.bb"),
+            [
+                "bodnuti.backport-hash",
+                "bodnuti.cve-tag",
+                "bodnuti.git-tag",
+                "bodnuti.pv-redundant"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/c/python3-construct_2.10.70.bb"),
+            ["bodnuti.pv"]
+        );
+        assert!(is_style("bodnuti.git-tag"));
+    }
 
     const FIXTURE: &str = include_str!("../tests/fixtures/oelint-codequality.json");
 

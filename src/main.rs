@@ -835,12 +835,10 @@ fn check(args: CheckArgs) -> Result<Report> {
         (a.patch, a.severity, &a.file, a.line).cmp(&(b.patch, b.severity, &b.file, b.line))
     });
     // Style findings are kept apart and not counted (designs/PHASE2.md
-    // §6.1.1), and so is advice maintainers give often but not always: a
-    // git URI without tag= (a fifth of merged ones have none).
-    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings.into_iter().partition(|f| {
-        (f.tool == Tool::Oelint && oelint::is_style(&f.check))
-            || f.check == "bodnuti.metadata.git-tag"
-    });
+    // §6.1.1).
+    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings
+        .into_iter()
+        .partition(|f| f.tool == Tool::Oelint && oelint::is_style(&f.check));
     let mut context = Vec::new();
     if args.review_context || args.review || args.review_requests.is_some() {
         for a in &linted.applied {
