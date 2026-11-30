@@ -1257,7 +1257,7 @@ const HEADROOM_TOKENS: usize = 2048;
 /// version, the series, the docs, BitBake's values, and last the files
 /// the patch touches.
 /// The patch itself always stays.
-const DROP_FIRST: [&str; 9] = [
+const DROP_FIRST: [&str; 10] = [
     "class",
     "require",
     "grep",
@@ -1265,6 +1265,7 @@ const DROP_FIRST: [&str; 9] = [
     "series",
     "docs",
     "upstream-commit",
+    "upstream-build-diff",
     "bitbake",
     "file",
 ];
@@ -1562,6 +1563,7 @@ pub fn pipeline(
         {
             let mut c = q.clone();
             crate::upstream::add_commits(&mut c.context, repo);
+            crate::upstream::add_build_diff(&mut c.context, repo);
             with_upstream = c;
             &with_upstream
         }

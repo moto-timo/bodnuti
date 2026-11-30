@@ -39,14 +39,22 @@ pub(crate) fn tree(repo: &Path, commit: &str, recipe: &str) -> Result<String, St
     let oid = match source {
         Source::Tarball { url, sha256 } => tarball(repo, &url, &sha256)?,
         Source::Git { url, rev } => {
-            git::command(repo)
-                .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-                .env("GIT_HTTP_LOW_SPEED_TIME", "60")
-                .args(["fetch", "-q", "--depth", "1", "--no-tags", &url, &rev])
-                .status()
-                .ok()
-                .filter(|s| s.success())
-                .ok_or("the git fetch failed")?;
+            let fetch = || {
+                git::command(repo)
+                    .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+                    .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+                    .args(["fetch", "-q", "--depth", "1", "--no-tags", &url, &rev])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+            // Another fetch into the same clone (a second check at the same
+            // time) fails this one on .git/shallow; once more after it.
+            if !fetch() {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                if !fetch() {
+                    return Err("the git fetch failed".into());
+                }
+            }
             rev
         }
     };
@@ -375,6 +383,87 @@ pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
     }
 }
 
+/// Files where upstream declares its build options and dependencies.
+const BUILD_FILES: [&str; 8] = [
+    "meson_options.txt",
+    "meson.options",
+    "configure.ac",
+    "configure.in",
+    "CMakeLists.txt",
+    "pyproject.toml",
+    "setup.py",
+    "Cargo.toml",
+];
+
+/// For a version upgrade (a recipe renamed to a new version), the diff of
+/// upstream's build files between the two versions, as an
+/// "upstream-build-diff" item: a new option left on auto-detection, a new
+/// dependency the recipe lacks (designs/PHASE4.md §7.3).
+pub(crate) fn add_build_diff(ctx: &mut crate::context::PatchContext, repo: &Path) {
+    let olds: Vec<String> = ctx
+        .items
+        .iter()
+        .filter(|i| i.kind == "previous-version")
+        .map(|i| i.path.clone())
+        .collect();
+    for (old, new) in upgrades(&ctx.diff, &olds) {
+        let before = format!("{}^", ctx.commit);
+        let trees = tree(repo, &before, &old).and_then(|o| Ok((o, tree(repo, &ctx.commit, &new)?)));
+        match trees {
+            Ok((o, n)) => {
+                let text = build_diff(repo, &o, &n);
+                if !text.is_empty() {
+                    ctx.add(
+                        "upstream-build-diff",
+                        &new,
+                        &crate::escalate::cut(&text, crate::context::FILE_CAP),
+                    );
+                }
+            }
+            Err(e) => eprintln!(
+                "review: patch {}: upstream build diff of {new}: {e}",
+                ctx.index
+            ),
+        }
+    }
+}
+
+/// Each old recipe paired with the added recipe of the same name in the
+/// same directory: `foo_1.0.bb` with `foo_1.1.bb`.
+fn upgrades(diff: &str, olds: &[String]) -> Vec<(String, String)> {
+    let stem = |p: &str| {
+        let (dir, file) = p.rsplit_once('/').unwrap_or(("", p));
+        (
+            dir.to_string(),
+            file.rsplit_once('_').map(|(n, _)| n.to_string()),
+        )
+    };
+    let added: Vec<&str> = diff
+        .lines()
+        .filter_map(|l| l.strip_prefix("+++ b/"))
+        .filter(|p| p.ends_with(".bb"))
+        .collect();
+    olds.iter()
+        .filter_map(|old| {
+            let new = added.iter().find(|n| **n != old && stem(n) == stem(old))?;
+            Some((old.clone(), new.to_string()))
+        })
+        .collect()
+}
+
+/// The diff of BUILD_FILES between two stored upstream trees.
+// ponytail: every directory's build files (x265 keeps CMakeLists.txt in
+// source/); a large tree is cut at FILE_CAP by the caller.
+fn build_diff(repo: &Path, old: &str, new: &str) -> String {
+    let specs: Vec<String> = BUILD_FILES
+        .iter()
+        .map(|f| format!(":(glob)**/{f}"))
+        .collect();
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", old, new, "--"];
+    args.extend(specs.iter().map(String::as_str));
+    git::run(repo, &args).unwrap_or_default()
+}
+
 /// The `.patch` URL and the commit hash for a commit URL of GitHub, a
 /// GitLab instance, cgit or gitweb, the forms most Backport lines use.
 /// Anything else, as a pull request, or a hash shorter than 7 hex digits
@@ -615,5 +704,81 @@ mod tests {
             &var("BODNUTI_LIVE_PATCH"),
         );
         println!("{}", out.unwrap_or_else(|e| e));
+    }
+
+    #[test]
+    fn an_upgrade_pairs_the_old_recipe_with_the_new() {
+        let diff = "+++ b/meta/recipes-x/orc/orc_0.4.42.bb\n+++ b/meta/recipes-x/orc/orc.inc\n";
+        let olds = ["meta/recipes-x/orc/orc_0.4.41.bb".to_string()];
+        assert_eq!(
+            upgrades(diff, &olds),
+            [(
+                olds[0].clone(),
+                "meta/recipes-x/orc/orc_0.4.42.bb".to_string()
+            )]
+        );
+        assert!(upgrades("+++ b/meta/recipes-x/other/other_1.0.bb\n", &olds).is_empty());
+    }
+
+    #[test]
+    fn the_build_diff_shows_only_build_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(
+            dir.path().join("meson_options.txt"),
+            "option('a', type: 'boolean')\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("main.c"), "int main;\n").unwrap();
+        std::fs::create_dir(dir.path().join("source")).unwrap();
+        std::fs::write(dir.path().join("source/CMakeLists.txt"), "project(x)\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "1"]);
+        let old = git(&["rev-parse", "HEAD^{tree}"]);
+        std::fs::write(
+            dir.path().join("meson_options.txt"),
+            "option('a', type: 'boolean')\noption('hotdoc', type: 'feature', value: 'auto')\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("main.c"), "int main(void);\n").unwrap();
+        std::fs::write(
+            dir.path().join("source/CMakeLists.txt"),
+            "project(x)\nfind_package(numa)\n",
+        )
+        .unwrap();
+        git(&["commit", "-qam", "2"]);
+        let new = git(&["rev-parse", "HEAD^{tree}"]);
+        let d = build_diff(dir.path(), &old, &new);
+        assert!(
+            d.contains("+option('hotdoc', type: 'feature', value: 'auto')"),
+            "{d}"
+        );
+        assert!(d.contains("+find_package(numa)"), "{d}");
+        assert!(!d.contains("main.c"), "{d}");
+    }
+
+    /// Live, like live_upstream_commit: the build diff of the upgrade at
+    /// BODNUTI_LIVE_COMMIT in BODNUTI_LIVE_REPO.
+    #[test]
+    #[ignore]
+    fn live_build_diff() {
+        let var = |k: &str| std::env::var(k).unwrap();
+        let repo = std::path::PathBuf::from(var("BODNUTI_LIVE_REPO"));
+        let mut ctx = crate::context::gather(&repo, 1, &var("BODNUTI_LIVE_COMMIT")).unwrap();
+        add_build_diff(&mut ctx, &repo);
+        for i in ctx.items.iter().filter(|i| i.kind == "upstream-build-diff") {
+            println!("{}\n{}", i.path, i.text);
+        }
     }
 }

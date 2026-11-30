@@ -349,6 +349,19 @@ September 2026, 235 fetch (median 0.3 s); 14 give no URL, 18 a pull
 request, an issue or another form that names no commit, and 4 fail on
 savannah and infraroot.
 
+### 7.3 What an upgrade changes upstream (built)
+
+For a version upgrade, a recipe renamed to a new version, bodnuti
+fetches upstream's source of both versions (as §7.1, from a host the
+layer already uses) and gives the model the diff of the build files
+between them: meson_options.txt and meson.options, configure.ac,
+CMakeLists.txt, pyproject.toml, setup.py and Cargo.toml, in every
+directory. The model judges whether the recipe follows: a new option
+left on auto-detection, a new dependency it lacks, an option it sets
+that is gone. On x265 4.2 to 4.3 it shows new architectures and a new
+ARM64 option in source/CMakeLists.txt; on brotli 1.2.0 to 1.2.1 the
+build files did not change and nothing is added.
+
 ### 7.1 Upstream source for the recipe (built)
 
 The check pass's votes on orc's hotdoc knob refuted a true finding by
