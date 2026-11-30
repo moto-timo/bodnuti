@@ -375,6 +375,15 @@ a fact in the request for now; since a fixed rule can decide it, it
 should become a check once checks can reach the network outside the
 container (open).
 
+### 7.5 A submission that was merged (built)
+
+For a carried patch whose `Upstream-Status: Submitted [URL]` names a
+GitHub pull request or a GitLab merge request, bodnuti asks the host's
+API whether it was merged and as which commit; then the status could be
+Backport with that commit. GitHub's API without a token allows 60
+requests an hour, enough for the few Submitted patches a day. A fact
+for now; a check once checks reach the network (§7.4).
+
 ### 7.3 What an upgrade changes upstream (built)
 
 For a version upgrade, a recipe renamed to a new version, bodnuti

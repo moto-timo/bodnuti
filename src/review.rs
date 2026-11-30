@@ -1253,7 +1253,7 @@ const HEADROOM_TOKENS: usize = 2048;
 /// version, the series, the docs, BitBake's values, and last the files
 /// the patch touches.
 /// The patch itself always stays.
-const DROP_FIRST: [&str; 10] = [
+const DROP_FIRST: [&str; 11] = [
     "class",
     "require",
     "grep",
@@ -1261,6 +1261,7 @@ const DROP_FIRST: [&str; 10] = [
     "series",
     "docs",
     "upstream-commit",
+    "upstream-submission",
     "upstream-build-diff",
     "bitbake",
     "file",

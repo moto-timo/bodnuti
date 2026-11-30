@@ -490,6 +490,11 @@ pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
         .map(String::from)
         .collect();
     for p in patches {
+        match submitted(repo, &ctx.commit, &p) {
+            Ok(text) => ctx.add("upstream-submission", &p, &text),
+            Err(e) if e.starts_with("no Upstream-Status") => {}
+            Err(e) => eprintln!("review: patch {}: submission of {p}: {e}", ctx.index),
+        }
         match commit(repo, &ctx.commit, &p) {
             Ok(text) => ctx.add(
                 "upstream-commit",
@@ -505,6 +510,74 @@ pub(crate) fn add_commits(ctx: &mut crate::context::PatchContext, repo: &Path) {
 
 /// The build diff's text when upstream's build files did not change.
 pub(crate) const UNCHANGED: &str = "upstream's build files did not change between the two versions";
+
+/// For a carried patch whose `Upstream-Status: Submitted [URL]` names a
+/// GitHub pull request or a GitLab merge request: whether upstream merged
+/// it, and as which commit; then the status could be Backport
+/// (designs/PHASE4.md §7.5).
+pub(crate) fn submitted(repo: &Path, commit: &str, patch: &str) -> Result<String, String> {
+    let carried = blob(repo, commit, patch).ok_or("no such file")?;
+    let url = carried
+        .lines()
+        .find_map(|l| {
+            let rest = l.trim().strip_prefix("Upstream-Status:")?.trim();
+            let rest = rest.strip_prefix("Submitted")?;
+            let start = rest.find("http")?;
+            Some(
+                rest[start..]
+                    .split([']', ' ', ',', ';'])
+                    .next()?
+                    .to_string(),
+            )
+        })
+        .ok_or("no Upstream-Status: Submitted with a URL")?;
+    let api = submission_api(&url).ok_or("not a pull or merge request URL")?;
+    known_host(repo, commit, host(&url)?)?;
+    let answer = download(&api)?;
+    Ok(merged(&answer).map_or_else(
+        || format!("The submission {url} is not merged upstream yet."),
+        |sha| format!("The submission {url} was merged upstream as commit {sha}: the status could be Backport with that commit."),
+    ))
+}
+
+/// The API URL that tells whether a pull or merge request was merged.
+fn submission_api(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    let num = |n: &str| {
+        n.split(['/', '#', '?'])
+            .next()
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map(String::from)
+    };
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    if let Some(rest) = url.strip_prefix("https://github.com/") {
+        let mut it = rest.splitn(4, '/');
+        let (o, r, kind, n) = (it.next()?, it.next()?, it.next()?, it.next()?);
+        return (kind == "pull" && part(o) && part(r))
+            .then(|| num(n).map(|n| format!("https://api.github.com/repos/{o}/{r}/pulls/{n}")))
+            .flatten();
+    }
+    let (base, n) = url.split_once("/-/merge_requests/")?;
+    let (scheme_host, project) = base.strip_prefix("https://")?.split_once('/')?;
+    project.split('/').all(part).then_some(())?;
+    Some(format!(
+        "https://{scheme_host}/api/v4/projects/{}/merge_requests/{}",
+        project.replace('/', "%2F"),
+        num(n)?
+    ))
+}
+
+/// The merge commit of a GitHub or GitLab answer, if it was merged.
+fn merged(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let done = v["merged"].as_bool() == Some(true) || v["state"].as_str() == Some("merged");
+    let sha = v["merge_commit_sha"].as_str().or(v["sha"].as_str())?;
+    (done && sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sha.to_string())
+}
 
 /// Files where upstream declares its build options and dependencies.
 const BUILD_FILES: [&str; 8] = [
@@ -945,6 +1018,46 @@ mod tests {
         );
         assert_eq!(
             clone_url("https://sourceware.org/git/gitweb.cgi?p=x;h=abc"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_submission_url_and_its_merge() {
+        assert_eq!(
+            submission_api("https://github.com/python/cpython/pull/161224").as_deref(),
+            Some("https://api.github.com/repos/python/cpython/pulls/161224")
+        );
+        assert_eq!(
+            submission_api("https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/123")
+                .as_deref(),
+            Some("https://gitlab.freedesktop.org/api/v4/projects/mesa%2Fmesa/merge_requests/123")
+        );
+        assert_eq!(submission_api("https://github.com/o/r/issues/5"), None);
+        assert_eq!(submission_api("https://lists.example.org/msg/5"), None);
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            merged(&format!(
+                r#"{{"merged": true, "merge_commit_sha": "{sha}"}}"#
+            ))
+            .as_deref(),
+            Some(sha)
+        );
+        assert_eq!(
+            merged(&format!(
+                r#"{{"merged": false, "merge_commit_sha": "{sha}"}}"#
+            )),
+            None
+        );
+        assert_eq!(
+            merged(&format!(
+                r#"{{"state": "merged", "merge_commit_sha": "{sha}"}}"#
+            ))
+            .as_deref(),
+            Some(sha)
+        );
+        assert_eq!(
+            merged(r#"{"state": "opened", "merge_commit_sha": null}"#),
             None
         );
     }
