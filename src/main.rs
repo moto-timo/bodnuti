@@ -856,12 +856,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     });
     if !args.offline && std::env::var_os("BODNUTI_SANDBOXED").is_none() {
         for a in &linted.applied {
-            let (found, errors) = upstream::checks(&workspace.path(), a.index, &a.commit);
-            findings.extend(found);
-            tool_errors.extend(errors.into_iter().map(|message| ToolError {
-                tool: Tool::Bodnuti,
-                message,
-            }));
+            findings.extend(upstream::checks(&workspace.path(), a.index, &a.commit));
         }
     }
     // Style findings are kept apart and not counted (designs/PHASE2.md

@@ -27,8 +27,12 @@ FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git python3 python3-venv ca-certificates \
-      cppcheck \
+      cppcheck locales \
+ && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && rm -rf /var/lib/apt/lists/*
+# BitBake's server refuses to start without this locale (designs/PHASE4.md
+# §10); the check parses a patch's recipes with it.
+ENV LANG=en_US.UTF-8
 
 # Python tools in one venv. The pins live in requirements.txt, where
 # vulnerability scanners and Dependabot can read them.

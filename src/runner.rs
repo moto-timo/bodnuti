@@ -262,16 +262,12 @@ impl Runner<'_> {
         // The checks that need the network run here, on the host: the
         // container has none (designs/PHASE4.md §12).
         let clone = self.config.cache.join(&repo_name);
-        for a in &report.applied {
-            let (found, errors) = crate::upstream::checks(&clone, a.index, &a.commit);
-            report.findings.extend(found);
-            report.tool_errors.extend(errors.into_iter().map(|message| {
-                crate::finding::ToolError {
-                    tool: crate::finding::Tool::Bodnuti,
-                    message,
-                }
-            }));
-        }
+        let found: Vec<_> = report
+            .applied
+            .iter()
+            .flat_map(|a| crate::upstream::checks(&clone, a.index, &a.commit))
+            .collect();
+        report.findings.extend(found);
         // The review context goes to the queue, not into the report.
         let context = std::mem::take(&mut report.context);
         // A re-check replaces the applied commits: the old ones' refs

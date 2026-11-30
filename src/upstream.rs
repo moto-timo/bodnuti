@@ -39,28 +39,65 @@ pub(crate) fn tree(repo: &Path, commit: &str, recipe: &str) -> Result<String, St
     known_host(repo, commit, host)?;
     let oid = match source {
         Source::Tarball { url, sha256 } => tarball(repo, &url, &sha256)?,
-        Source::Git { url, rev } => {
-            let fetch = || {
-                git::command(repo)
-                    .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-                    .env("GIT_HTTP_LOW_SPEED_TIME", "60")
-                    .args(["fetch", "-q", "--depth", "1", "--no-tags", &url, &rev])
-                    .status()
-                    .is_ok_and(|s| s.success())
-            };
-            // Another fetch into the same clone (a second check at the same
-            // time) fails this one on .git/shallow; once more after it.
-            if !fetch() {
-                std::thread::sleep(std::time::Duration::from_secs(5));
-                if !fetch() {
-                    return Err("the git fetch failed".into());
-                }
-            }
-            rev
-        }
+        Source::Git { url, rev } => git_source(repo, &url, &rev)?,
     };
     git::run(repo, &["update-ref", &name, &oid]).map_err(|_| "could not keep the source")?;
     Ok(oid)
+}
+
+/// A git source's tree at `rev`: fetched, one commit deep, into a cache
+/// repository beside the clone, never into the clone itself (a shallow
+/// fetch there made it shallow, and patchtest could not read its trees),
+/// then its files stored in the clone as a tree, as a tarball's are.
+fn git_source(repo: &Path, url: &str, rev: &str) -> Result<String, String> {
+    let common = git::run(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map_err(|_| "no git dir")?;
+    // Not the history cache of `releases`: a shallow fetch here would
+    // cut the history it reads.
+    let cache = Path::new(common.trim()).join("bodnuti-upstream-src.git");
+    if !cache.join("HEAD").is_file() {
+        std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+        git::run(&cache, &["init", "-q", "--bare"]).map_err(|_| "no cache repository")?;
+    }
+    let fetch = || {
+        git::command(&cache)
+            .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+            .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["fetch", "-q", "--depth", "1", "--no-tags", "--", url, rev])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // Another fetch into the same cache at the same time fails this one
+    // on its shallow file; once more after it.
+    if !fetch() {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if !fetch() {
+            return Err("the git fetch failed".into());
+        }
+    }
+    let tmp = tempfile::tempdir().map_err(|_| "no temporary directory")?;
+    let dir = tmp.path().join("tree");
+    std::fs::create_dir(&dir).map_err(|_| "no directory")?;
+    let mut archive = git::command(&cache)
+        .args(["archive", "--format=tar", rev])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|_| "git archive")?;
+    let ok = Command::new("tar")
+        .arg("-x")
+        .arg("-C")
+        .arg(&dir)
+        .stdin(archive.stdout.take().ok_or("git archive's output")?)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !archive.wait().is_ok_and(|s| s.success()) || !ok {
+        return Err("could not unpack the source".into());
+    }
+    store_dir(repo, &dir, &tmp.path().join("index"))
 }
 
 /// The source the first SRC_URI entry of `text` names.
@@ -230,14 +267,19 @@ fn tarball(repo: &Path, url: &str, sha256: &str) -> Result<String, String> {
     if !ok {
         return Err("the archive did not unpack".into());
     }
+    store_dir(repo, &dir, &tmp.path().join("index"))
+}
+
+/// The tree of the files in `dir`, written into `repo`'s objects with a
+/// separate index; the single top directory's tree when there is one.
+fn store_dir(repo: &Path, dir: &Path, index: &Path) -> Result<String, String> {
     let gitdir = git::run(repo, &["rev-parse", "--absolute-git-dir"]).map_err(|_| "no git dir")?;
-    let index = tmp.path().join("index");
     let in_tree = |args: &[&str]| {
         let out = Command::new("git")
-            .current_dir(&dir)
+            .current_dir(dir)
             .env("GIT_DIR", &gitdir)
-            .env("GIT_WORK_TREE", &dir)
-            .env("GIT_INDEX_FILE", &index)
+            .env("GIT_WORK_TREE", dir)
+            .env("GIT_INDEX_FILE", index)
             .args(args)
             .output()
             .ok()
@@ -693,9 +735,10 @@ fn status_url(text: &str, status: &str) -> Option<(u32, String)> {
 /// carried patches the commit `commit` of patch `index` adds or changes:
 /// a Backport of a commit no upstream release contains, and a Submitted
 /// pull or merge request upstream has merged. A host that does not
-/// answer is an error, not a finding.
-pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> (Vec<Finding>, Vec<String>) {
-    let (mut found, mut errors) = (Vec::new(), Vec::new());
+/// answer, or a history too large to fetch (gcc), gives no finding and
+/// no error: these checks are best effort, logged only.
+pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> Vec<Finding> {
+    let mut found = Vec::new();
     let files = git::run(
         repo,
         &[
@@ -754,7 +797,7 @@ pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> (Vec<Finding>, Ve
                     format!("upstream commit {hash} is in no release yet ({}): its Upstream-Status is Accepted, not Backport", text.trim_start_matches("No release tag contains it; ")),
                 )),
                 Ok(_) => {}
-                Err(e) => errors.push(format!("{file}: which releases contain {hash}: {e}")),
+                Err(e) => eprintln!("bodnuti: {file}: which releases contain {hash}: {e}"),
             }
         }
         if let Some((line, url)) = status_url(&text, "Submitted")
@@ -777,11 +820,11 @@ pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> (Vec<Finding>, Ve
                         ));
                     }
                 }
-                Err(e) => errors.push(format!("{file}: whether {url} was merged: {e}")),
+                Err(e) => eprintln!("bodnuti: {file}: whether {url} was merged: {e}"),
             }
         }
     }
-    (found, errors)
+    found
 }
 
 /// The `.patch` URL and the commit hash for a commit URL of GitHub, a
@@ -1256,10 +1299,47 @@ mod tests {
         let head = git(&["rev-parse", "HEAD"]);
         // The layer never fetched from github.com: no request, no finding,
         // and no error either.
-        let (found, errors) = checks(dir.path(), 1, &head);
-        assert!(
-            found.is_empty() && errors.is_empty(),
-            "{found:?} {errors:?}"
+        assert!(checks(dir.path(), 1, &head).is_empty());
+    }
+
+    #[test]
+    fn a_git_source_never_makes_the_clone_shallow() {
+        let up = tempfile::tempdir().unwrap();
+        let layer = tempfile::tempdir().unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(up.path(), &["init", "-q"]);
+        std::fs::write(up.path().join("meson_options.txt"), "option('x')\n").unwrap();
+        git(up.path(), &["add", "."]);
+        git(up.path(), &["commit", "-qm", "1"]);
+        git(up.path(), &["commit", "-q", "--allow-empty", "-m", "2"]);
+        let rev = git(up.path(), &["rev-parse", "HEAD"]);
+        git(layer.path(), &["init", "-q"]);
+        git(
+            layer.path(),
+            &["commit", "-q", "--allow-empty", "-m", "layer"],
+        );
+        let url = format!("file://{}", up.path().display());
+        let tree = git_source(layer.path(), &url, &rev).unwrap();
+        assert_eq!(
+            git(layer.path(), &["rev-parse", "--is-shallow-repository"]),
+            "false"
+        );
+        assert_eq!(
+            git(
+                layer.path(),
+                &["show", &format!("{tree}:meson_options.txt")]
+            ),
+            "option('x')"
         );
     }
 }
