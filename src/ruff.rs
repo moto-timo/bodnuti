@@ -17,12 +17,20 @@ use crate::finding::{Checker, Finding, Severity, Tool};
 /// ruff's classic defaults, the Django rules and the security rules.
 const SELECT: &str = "E4,E7,E9,F,DJ,S";
 
+/// In a layer's Python (meta/lib/oe, oeqa, scripts) only what is a bug:
+/// syntax errors, undefined names, comparisons that are always true or
+/// false (designs/PHASE4.md §2). Shell commands built from strings
+/// (S602, S605) are common in OE's scripts, so they stay with the model.
+const LAYER_SELECT: &str = "E9,F63,F7,F82";
+
 /// Model member order (style), assert (used throughout tests), and any
 /// subprocess call, which carry little signal in these code bases.
 const IGNORE: &str = "DJ012,S101,S603,S607";
 
 pub struct Ruff {
     pub program: String,
+    /// A layer's Python: LAYER_SELECT instead of SELECT.
+    pub layer: bool,
 }
 
 #[derive(Deserialize)]
@@ -83,7 +91,7 @@ impl Checker for Ruff {
                 "--output-format",
                 "json",
                 "--select",
-                SELECT,
+                if self.layer { LAYER_SELECT } else { SELECT },
                 "--ignore",
                 IGNORE,
             ])
@@ -165,9 +173,34 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_is_checked_for_bugs_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("args");
+        let stub = dir.path().join("ruff");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\necho \"$@\" > {}\necho '[]'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("a.py"), "x = 1\n").unwrap();
+        for (layer, select) in [(true, LAYER_SELECT), (false, SELECT)] {
+            let ruff = Ruff {
+                program: stub.display().to_string(),
+                layer,
+            };
+            ruff.lint(dir.path(), &["a.py".into()]).unwrap();
+            let args = std::fs::read_to_string(&log).unwrap();
+            assert!(args.contains(&format!("--select {select} ")), "{args}");
+        }
+    }
+
+    #[test]
     fn checks_only_existing_python_files() {
         let dir = tempfile::tempdir().unwrap();
         let ruff = Ruff {
+            layer: false,
             program: "/nonexistent/ruff".into(),
         };
         // Nothing to check, so ruff is not run at all.

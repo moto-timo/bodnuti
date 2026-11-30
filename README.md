@@ -24,6 +24,8 @@ For layers and BitBake:
   pull or merge request upstream has merged;
 - **shellcheck**: shell in task functions and shipped scripts, run as
   `/bin/sh`, which is dash on many hosts;
+- **ruff**: the layer's Python (meta/lib/oe, oeqa, scripts), for syntax
+  errors and undefined names only;
 - **leftover files**: patch files a series drops from `SRC_URI` but leaves in
   the layer;
 - **line length, license changes and CVE_CHECK_IGNORE**: added lines over

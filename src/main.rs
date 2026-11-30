@@ -819,7 +819,12 @@ fn check(args: CheckArgs) -> Result<Report> {
         python: python.clone(),
     };
     let ruff = ruff::Ruff {
+        program: args.ruff.clone().unwrap_or_else(|| sibling("ruff")),
+        layer: false,
+    };
+    let layer_ruff = ruff::Ruff {
         program: args.ruff.unwrap_or_else(|| sibling("ruff")),
+        layer: true,
     };
     let djlint = djlint::Djlint {
         program: args.djlint.unwrap_or_else(|| sibling("djlint")),
@@ -835,7 +840,7 @@ fn check(args: CheckArgs) -> Result<Report> {
         program: args.cppcheck,
     };
     let checkers: Vec<&dyn Checker> = match args.kind {
-        Kind::Layer => vec![&oelint, &shellcheck, &docs],
+        Kind::Layer => vec![&oelint, &shellcheck, &layer_ruff, &docs],
         Kind::DjangoApp => vec![&shellcheck, &ruff, &djlint, &pins, &django],
         Kind::Python => vec![&shellcheck, &ruff, &json::Json],
         Kind::C => vec![&shellcheck, &cppcheck],
