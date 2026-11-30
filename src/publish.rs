@@ -1254,9 +1254,14 @@ fn model_review_html(report: &Report, review: &Review) -> String {
                     Severity::Info => "sev-info",
                 };
                 let badge = format!(
-                    "{}, {} confidence",
+                    "{}, {} confidence{}",
                     format!("{:?}", m.finding.severity).to_lowercase(),
-                    m.confidence
+                    m.confidence,
+                    if m.votes.is_some() {
+                        ", confirmed by the check pass"
+                    } else {
+                        ""
+                    }
                 );
                 body.push_str(&finding_block(report, &m.finding, &badge, class, false));
             }
@@ -1276,7 +1281,7 @@ fn model_review_html(report: &Report, review: &Review) -> String {
     };
     format!(
         "<details class=\"style model\"><summary>Model review ({model}): {summary}</summary>\n\
-         <p class=\"muted\">Found by a model and not verified; not counted in the result.</p>\n\
+         <p class=\"muted\">Found by a model, not checked by a person; not counted in the result.</p>\n\
          {body}</details>\n"
     )
 }
@@ -1472,9 +1477,17 @@ mod tests {
             ),
             "{html}"
         );
-        assert!(html.contains("not verified"), "{html}");
+        assert!(html.contains("not checked by a person"), "{html}");
         assert!(html.contains("warning, high confidence"), "{html}");
+        assert!(!html.contains("check pass"), "{html}");
         assert!(html.contains("<span class=\"tool\">llm</span>"), "{html}");
+        let mut confirmed = model_review(review::Outcome::Reviewed);
+        confirmed.findings[0].votes = Some([1, 1]);
+        let html = model_review_html(&r, &confirmed);
+        assert!(
+            html.contains("high confidence, confirmed by the check pass"),
+            "{html}"
+        );
         assert!(
             !html.contains("<script>") && !html.contains("<b>"),
             "{html}"
