@@ -592,6 +592,43 @@ Of the 303 patches queued on the live preview on 30 November, 2 only
 drop carried patches and 67 change only versions, so up to a fifth
 less model time, as far as upstream's build files are unchanged.
 
+## 12. Checks that need the network (draft)
+
+Some questions a fixed rule decides need the network: whether the commit
+a Backport names is in an upstream release (§7.4), whether a Submitted
+pull request was merged (§7.5), whether the carried hunks are the
+commit's. Today they reach the model as facts, because the checks run
+in the container without network, and the model should not judge what
+a rule decides.
+
+Proposal: a step on the host, after the container check and before the
+report is saved, `upstream::checks(report, clone)`. It reuses the code
+of §7 and adds findings like any check, with `tool: Bodnuti`, so they
+count, show on the page and are compared base against head like the
+others:
+
+- `bodnuti.upstream.backport-unreleased`: the commit is in no release
+  tag of upstream; Accepted, not Backport.
+- `bodnuti.upstream.submission-merged`: the pull or merge request was
+  merged; Backport with its commit.
+- `bodnuti.upstream.backport-differs`: the carried hunks are not the
+  commit's and the header names no adaptation (`Backport [... ] with
+  changes`, "backported"): a warning, as maintainers do ask for the
+  difference to be explained.
+
+Limits and safety, as §7: only hosts the layer already fetches from,
+only GitHub, GitLab and cgit URL forms, fetches with timeouts and size
+limits, results cached in the clone. A host that does not answer is a
+tool error, not a finding. `bodnuti check` on a laptop runs the step
+too, with the network the user's machine has; `--offline` skips it.
+The model's request keeps the facts only where a rule cannot decide
+(hunks that differ with a reason given).
+
+Question before building: the step on the host (the watcher's runner
+and `bodnuti check`), or a second container run that has network only
+for this? The host is simpler; the container keeps fetched data away
+from the host's files.
+
 ## 9. Questions
 
 1. Are classes 1 to 4 the right questions, or should the message
