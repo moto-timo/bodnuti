@@ -1579,6 +1579,26 @@ impl Store {
     }
 
     /// The reviews of a series' patches, by index.
+    /// Removes the series' results that another model than `model` made,
+    /// so its patches are reviewed again; whether there were any.
+    pub fn forget_other(&self, list: &str, root: &str, model: &str) -> bool {
+        let mut any = false;
+        for e in std::fs::read_dir(self.dir.join(list).join(root))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let other = std::fs::read(e.path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Review>(&b).ok())
+                .is_some_and(|r| r.model != model);
+            if other && std::fs::remove_file(e.path()).is_ok() {
+                any = true;
+            }
+        }
+        any
+    }
+
     pub fn results(&self, list: &str, root: &str) -> BTreeMap<u32, Review> {
         std::fs::read_dir(self.dir.join(list).join(root))
             .into_iter()
@@ -2620,6 +2640,10 @@ mod tests {
         // A resend of a reviewed patch-id is not queued again.
         queue("resend@x", now, "bb");
         assert_eq!(store.queued().len(), 1);
+        // A switch of model forgets the other model's results, once.
+        assert!(store.forget_other("oe-core", "new@x", "another-model"));
+        assert!(store.results("oe-core", "new@x").is_empty());
+        assert!(!store.forget_other("oe-core", "new@x", "another-model"));
         // Unless another model reviewed it.
         let mut context = ctx();
         context.index = 1;

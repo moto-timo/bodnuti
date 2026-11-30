@@ -284,6 +284,18 @@ fn check_ready(
     state: &mut watch::ListState,
 ) -> Result<()> {
     let runner = runner::Runner { config };
+    // Series another model reviewed are checked and reviewed again, such as
+    // after a switch from a hosted model to a local one.
+    if let Some(review) = &config.review {
+        let store = review::Store::new(&config.state);
+        for r in state.series.values_mut() {
+            if r.status == watch::Status::Checked
+                && store.forget_other(&list.name, &r.tracked.root, &review.model)
+            {
+                r.status = watch::Status::Complete;
+            }
+        }
+    }
     let mut ready: Vec<(String, String)> = state
         .series
         .values()
