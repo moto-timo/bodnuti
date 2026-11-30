@@ -1310,7 +1310,7 @@ fn review_stats(review: &Review) -> String {
     }
     if review.completion_tokens > 0 {
         parts.push(format!(
-            "{} tokens read, {} written (thinking included)",
+            "{} tokens read, {} written",
             review.prompt_tokens, review.completion_tokens
         ));
     }
@@ -1540,7 +1540,7 @@ mod tests {
         timed.dropped = vec!["refuted by the check pass: x".into()];
         assert_eq!(
             review_stats(&timed),
-            "Took 12 min 34 s; 20000 tokens read, 6000 written (thinking included); \
+            "Took 12 min 34 s; 20000 tokens read, 6000 written; \
              1 refuted by the check pass; prompt v2"
         );
         assert!(html.contains("warning, high confidence"), "{html}");
