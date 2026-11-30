@@ -1743,6 +1743,10 @@ fn drain(
         };
         result.seconds = started.elapsed().as_secs();
         store.save(&q, &result)?;
+        // The tools are done with the applied commit.
+        if let Some(repo) = q.repo.as_deref() {
+            crate::escalate::release(repo, &q.context.commit);
+        }
         // Gone already (an operator moved it, another run took it): done.
         match std::fs::remove_file(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

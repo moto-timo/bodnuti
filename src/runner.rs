@@ -261,8 +261,7 @@ impl Runner<'_> {
         let mut report = self.check(&dir, &repo_name, &root, check_base, &staging)?;
         // The review context goes to the queue, not into the report.
         let context = std::mem::take(&mut report.context);
-        // A re-check replaces the applied commits, and crate::outcomes looks
-        // a patch's commit up in the current report: the old ones' refs
+        // A re-check replaces the applied commits: the old ones' refs
         // would never be released.
         let before: Vec<String> = std::fs::read(dir.join("report.json"))
             .ok()
@@ -276,11 +275,10 @@ impl Runner<'_> {
         let store = crate::review::Store::new(&self.config.state);
         let clone = self.config.cache.join(&repo_name);
         if self.config.review.is_some() {
-            // Layer 4's tools and live verification read the applied
-            // commits later (designs/PHASE3.md §6, §11); a ref keeps them
-            // from git gc until crate::outcomes has decided the patch.
-            // Only patches that go to the queue: crate::outcomes releases a
-            // ref once their review is decided, and no other.
+            // Layer 4's and the check pass's tools read the applied commits
+            // later (designs/PHASE3.md §6); a ref keeps them from git gc
+            // until the patch's review is stored, which releases it. Only
+            // patches that go to the queue.
             for a in report
                 .applied
                 .iter()

@@ -416,6 +416,10 @@ review (§5), so months can mix configurations.
 
 ### 11.3 Built (draft)
 
+Dropped on 30 November 2026: `outcomes.rs` was built but its scores
+were never read; the replays of designs/PHASE4.md §6 measure against the
+maintainers instead.
+
 `outcomes::run` runs after review in each poll. A revision is a later
 checked patch on the same list with the same author and summary; the
 interdiff is `git diff -U0` between the two applied commits, so a v2 on a
