@@ -39,6 +39,9 @@ const STYLE: &[&str] = &[
     // Advice maintainers give often but not always: a fifth of merged git
     // URIs have no tag.
     "bodnuti.git-tag",
+    // An empty PACKAGECONFIG side is a defect only where upstream has an
+    // option for it; the model judges that with upstream's build files.
+    "bodnuti.packageconfig-auto",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -342,6 +345,13 @@ mod tests {
             "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
              SRC_URI = \"git://github.com/c/c.git;protocol=https;branch=main;tag=v${PV}\"\nPV = \"1.0+git\"\n",
         );
+        write(
+            "recipes/g/gst_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"https://github.com/o/r/archive/v${PV}.tar.gz\"\n\
+             ANY_OF_DISTRO_FEATURES = \"x11 wayland\"\n\
+             PACKAGECONFIG[hotdoc] = \"-Dhotdoc=enabled,,hotdoc-native\"\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -352,6 +362,7 @@ mod tests {
                 &[
                     "recipes/b/boardid_1.15.0.bb".into(),
                     "recipes/c/python3-construct_2.10.70.bb".into(),
+                    "recipes/g/gst_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -376,6 +387,14 @@ mod tests {
         assert_eq!(
             ids("recipes/c/python3-construct_2.10.70.bb"),
             ["bodnuti.pv"]
+        );
+        assert_eq!(
+            ids("recipes/g/gst_1.0.bb"),
+            [
+                "bodnuti.features-check",
+                "bodnuti.github-archive",
+                "bodnuti.packageconfig-auto"
+            ]
         );
         assert!(is_style("bodnuti.git-tag"));
     }

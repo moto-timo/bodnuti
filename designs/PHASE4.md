@@ -202,7 +202,12 @@ own (`assets/oelint/bodnuti_rules/`), passed with `--customrules`: a
 static test belongs in the static tool, cheaper than a model and
 reusable by anyone who runs oelint-adv. They are `bodnuti.pv`,
 `bodnuti.pv-redundant`, `bodnuti.git-tag` (style, not counted),
-`bodnuti.cve-tag` and `bodnuti.backport-hash`. The general rule: what a
+`bodnuti.cve-tag`, `bodnuti.backport-hash`, `bodnuti.features-check`,
+`bodnuti.github-archive` and `bodnuti.packageconfig-auto` (style: only
+upstream's build files say whether the empty side is a defect, which
+the model judges). Review rules a static check now decides were
+deleted from the model's prompt; an audit of all 69 found about half
+static in whole or in part, the rest kept. The general rule: what a
 static test can decide cheaply goes there, and the model is kept for
 what needs the code understood.
 ## 3. Prior feedback (later)

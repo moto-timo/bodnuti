@@ -5,7 +5,7 @@ import os
 import re
 from typing import List
 
-from oelint_parser.cls_item import Variable
+from oelint_parser.cls_item import FlagAssignment, Inherit, Variable
 from oelint_parser.cls_stash import Stash
 
 from oelint_adv.cls_rule import Classification, Rule
@@ -136,4 +136,67 @@ class BackportHashCutOff(Rule):
                 if h and 12 < len(h.group(1)) < 40:
                     res += self.finding(item.Origin, item.InFileLine,
                                         self.Msg.replace("{FILE}", os.path.basename(path)).replace("{N}", str(len(h.group(1)))))
+        return res
+
+
+def inherits(stash: Stash, _file: str) -> set:
+    """The classes the recipe, its includes and its appends inherit."""
+    out = set()
+    for i in stash.GetItemsFor(filename=_file, classifier=Inherit.CLASSIFIER):
+        out.update(i.get_items())
+    return out
+
+
+class FeaturesWithoutCheck(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.features-check", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="{VAR} is set, but features_check is not inherited, so nothing enforces it")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        if "features_check" in inherits(stash, _file):
+            return []
+        res = []
+        for var in ("REQUIRED_DISTRO_FEATURES", "ANY_OF_DISTRO_FEATURES", "CONFLICT_DISTRO_FEATURES",
+                    "REQUIRED_MACHINE_FEATURES", "ANY_OF_MACHINE_FEATURES", "CONFLICT_MACHINE_FEATURES"):
+            for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                       attribute=Variable.ATTR_VAR, attributeValue=var):
+                res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{VAR}", var))
+        return res
+
+
+class PackageconfigAutoDetected(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.packageconfig-auto", severity="info",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="PACKAGECONFIG[{FLAG}] has no {SIDE} option, so the build system may detect the feature by itself")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=FlagAssignment.CLASSIFIER):
+            if i.VarName != "PACKAGECONFIG" or not i.Flag:
+                continue
+            flag = i.Flag
+            fields = i.Value.strip().strip('"').split(",")
+            if len(fields) < 2:
+                continue
+            for side, value in (("enable", fields[0]), ("disable", fields[1])):
+                if not value.strip():
+                    res += self.finding(i.Origin, i.InFileLine,
+                                        self.Msg.replace("{FLAG}", flag).replace("{SIDE}", side))
+        return res
+
+
+class GithubArchive(Rule):
+    def __init__(self) -> None:
+        super().__init__(id="bodnuti.github-archive", severity="warning",
+                         run_on=[Classification.RECIPE, Classification.BBAPPEND],
+                         message="SRC_URI fetches a GitHub /archive/ tarball, which GitHub generates and may change; use a release asset or git://")
+
+    def check(self, _file: str, stash: Stash) -> List[Rule.Finding]:
+        res = []
+        for i in stash.GetItemsFor(filename=_file, classifier=Variable.CLASSIFIER,
+                                   attribute=Variable.ATTR_VAR, attributeValue="SRC_URI"):
+            if any(re.match(r"https?://github\.com/[^/]+/[^/]+/archive/", u) for u in i.get_items()):
+                res += self.finding(i.Origin, i.InFileLine)
         return res

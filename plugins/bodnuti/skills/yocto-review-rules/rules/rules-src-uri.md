@@ -7,27 +7,6 @@ Applies to: `.bb`, `.bbappend`, `.inc` hunks that change `SRC_URI`,
 Patch headers (`Upstream-Status`, `CVE:`) are in `patterns/patch-files.md`;
 `SRCREV` in `rules-versions.md`.
 
-### SRC-1 No GitHub-generated archive tarballs
-
-- **Severity:** error (as of 2025 the `src-uri-bad` QA check rejects them;
-  earlier it warned)
-- **Trigger:** a `SRC_URI` entry of the form
-  `https://github.com/<owner>/<repo>/archive/...` (including
-  `/archive/refs/tags/...`).
-- **Problem:** GitHub generates these tarballs on demand and their bytes
-  and checksums can change, so fetches start failing on checksum mismatch.
-- **Fix:** use a release asset uploaded by the maintainers
-  (`.../releases/download/<tag>/<file>`), or fetch with `git://...;
-  protocol=https;branch=...` and a commit hash in `SRCREV`.
-- **Do not report when:** the URL is a `/releases/download/` asset, or a
-  `git://` URL.
-- **Evidence:**
-  - "github /archive/ URLs produce unstable tarballs." (libcheck: Upgrade
-    to 0.12.0, 2017-10)
-  - "Archived tags in Github are unfortunately not immutable, so their use
-    is discouraged (and it also throws a fatal QA check)." (testdisk: add
-    recipe, 2025-04)
-
 ### SRC-3 Do not apply patches conditionally
 
 - **Severity:** warning
