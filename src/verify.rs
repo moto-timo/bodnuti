@@ -196,11 +196,13 @@ fn check(
             .map(|_| &schema);
         let start = std::time::Instant::now();
         let reply = match client.chat_as(&msgs, offer, "verdict", &answer) {
-            // Without tools on the last turns a model may answer with
-            // nothing at all (Qwen3.8 reaching for a tool it no longer
-            // has); ask for the verdict once, plainly, as for prose.
-            Err(CallError::Failed(e)) if offer.is_none() && !nudged && e == NO_MESSAGE => {
+            // A model may answer with nothing at all, with tools offered
+            // (Qwen3.8 on clang's patch after a tool turn) or without
+            // (reaching for a tool it no longer has); ask for the verdict
+            // once, plainly and without tools, as for prose.
+            Err(CallError::Failed(e)) if !nudged && e == NO_MESSAGE => {
                 nudged = true;
+                tools_broke = true;
                 if let Some(list) = msgs.as_array_mut() {
                     list.push(json!({"role": "user", "content":
                         "Give your verdict now, JSON only, as before."}));

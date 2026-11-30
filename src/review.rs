@@ -2285,6 +2285,75 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_answer_with_tools_gets_one_plain_question() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let head = String::from_utf8(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let empty = json!({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}], "usage": {}});
+        let (url, seen) = stub(vec![
+            (200, empty.to_string()),
+            ok(
+                &json!({"verdict": "confirmed", "quote": "+DEPENDS += \"x\"", "reason": "r"})
+                    .to_string(),
+            ),
+        ]);
+        let mut r = Review::not_reviewed(2, "m", "");
+        r.findings.push(ModelFinding {
+            finding: layer1().remove(0),
+            category: "other".into(),
+            confidence: "high".into(),
+            evidence: String::new(),
+            votes: None,
+        });
+        let tools = crate::escalate::Tools {
+            repo: dir.path(),
+            commit: head.trim(),
+        };
+        let r = crate::verify::run(&client(&url), &ctx(), &[], None, Some(&tools), r).unwrap();
+        assert_eq!(r.findings.len(), 1, "{:?}", r.dropped);
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("\"tools\""));
+        assert!(!seen[1].contains("\"tools\""));
+        assert!(seen[1].contains("Give your verdict now"));
+    }
+
+    #[test]
     fn a_broken_tool_call_is_answered_without_tools() {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
