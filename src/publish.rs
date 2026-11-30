@@ -237,7 +237,7 @@ impl Row<'_> {
             .join(", ")
     }
 
-    fn author(&self) -> Option<&str> {
+    fn author(&self) -> Option<String> {
         let series = &self.report.as_ref()?.series;
         series
             .cover
@@ -740,7 +740,7 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
             format!("{subject} <span class=\"muted\">({})</span>", escape(&note))
         };
         let (class, label) = row.result();
-        let author = escape(row.author().unwrap_or(""));
+        let author = escape(&row.author().unwrap_or_default());
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
@@ -794,7 +794,7 @@ fn series_page(config: &Config, row: &Row, revised: Option<&Revised>, generated:
         ),
     );
     if let Some(author) = row.author() {
-        item("Author", escape(author));
+        item("Author", escape(&author));
     }
     item("Last message", timestamp(&record.tracked.last_seen));
     let style = row.report.as_ref().map_or(0, |r| r.style.len());
