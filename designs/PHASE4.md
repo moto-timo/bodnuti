@@ -475,8 +475,9 @@ other machines or distros, a whole-world parse, and layers from other
 repositories: only OE-Core and the patched repository's layers that the
 recipe's layer depends on are configured, so a layer that needs another
 repository gets no values instead of values from a guessed setup.
-BitBake follows master, so a series for an older branch may not parse;
-model review reviews master series only.
+OE-Core and BitBake are taken as they were when the patch was written,
+on the branch its subject names (`[scarthgap]`): OE-Core's branch, and
+the BitBake release its sanity.conf asks for.
 
 Built on 30 November 2026: `src/bitbake.rs` and
 `assets/bitbake_values.py`, on with `BODNUTI_BITBAKE`; on orc's patch the

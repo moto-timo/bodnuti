@@ -842,7 +842,14 @@ fn check(args: CheckArgs) -> Result<Report> {
             match context::gather(&workspace.path(), a.index, &a.commit) {
                 Ok(mut c) => {
                     if let Some(bb) = &args.bitbake {
-                        match bitbake::values(&workspace.path(), &a.commit, &c.diff, bb, &oecore) {
+                        match bitbake::values(
+                            &workspace.path(),
+                            &a.commit,
+                            &c.diff,
+                            bb,
+                            &oecore,
+                            &series.branch_candidates(),
+                        ) {
                             Ok(Some(v)) => {
                                 c.add("bitbake", "values", &v.text);
                                 for (recipe, error) in v.broken {

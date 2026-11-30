@@ -44,14 +44,16 @@ type Variants =
     std::collections::BTreeMap<String, std::collections::BTreeMap<String, Option<String>>>;
 
 /// The values for the patch `commit` in `tree`, with BitBake at `bitbake`
-/// and OE-Core at `oecore`. None when the patch touches no recipe, class
-/// or include.
+/// and OE-Core at `oecore`, for the branch the subject names among
+/// `branches` (`scarthgap`), else master. None when the patch touches no
+/// recipe, class or include.
 pub fn values(
     tree: &Path,
     commit: &str,
     diff: &str,
     bitbake: &Path,
     oecore: &Path,
+    branches: &[&str],
 ) -> Result<Option<Values>> {
     let touched: Vec<String> = git_out(tree, &["show", "--format=", "--name-only", commit])?
         .lines()
@@ -68,30 +70,50 @@ pub fn values(
         }
     }
     let tmp = tempfile::tempdir()?;
-    // OE-Core as it was when the patch was written (its author date; git
-    // am made the commit today): a layer of another
-    // repository declares the release series it works with, and BitBake
-    // refuses a core of another series.
-    let core = if tree.join("meta/classes-global").is_dir() {
+    // OE-Core and BitBake as they were on the patch's branch when it was
+    // written (its author date; git am made the commit today): a layer
+    // names the release series it works with, and BitBake refuses a core
+    // of another series, as an older core refuses a newer BitBake.
+    let date = git_out(tree, &["log", "-1", "--format=%aI", commit])?;
+    let before = format!("--before={}", date.trim());
+    let stable = branches.iter().find(|b| {
+        **b != "master"
+            && git_out(
+                oecore,
+                &["rev-parse", "--verify", "-q", &format!("origin/{b}")],
+            )
+            .is_ok()
+    });
+    let core_ref = stable.map_or("HEAD".to_string(), |b| format!("origin/{b}"));
+    let own_core = tree.join("meta/classes-global").is_dir();
+    let core = if own_core {
         None
     } else {
-        let date = git_out(tree, &["log", "-1", "--format=%aI", commit])?;
-        let rev = git_out(
-            oecore,
-            &[
-                "rev-list",
-                "-1",
-                &format!("--before={}", date.trim()),
-                "HEAD",
-            ],
-        )?;
+        let rev = git_out(oecore, &["rev-list", "-1", &before, &core_ref])?;
         Some(Worktree::add(
             oecore,
             &tmp.path().join("oecore"),
             rev.trim(),
         )?)
     };
-    let oecore = core.as_ref().map_or(oecore, |w| w.dir.as_path());
+    // OE-Core's own patches are parsed in their own tree.
+    let oecore = match &core {
+        Some(w) => w.dir.as_path(),
+        None if own_core => tree,
+        None => oecore,
+    };
+    let bb = match stable.and_then(|_| bitbake_branch(bitbake, oecore)) {
+        Some(branch) => {
+            let rev = git_out(bitbake, &["rev-list", "-1", &before, &branch])?;
+            Some(Worktree::add(
+                bitbake,
+                &tmp.path().join("bitbake"),
+                rev.trim(),
+            )?)
+        }
+        None => None,
+    };
+    let bitbake = bb.as_ref().map_or(bitbake, |w| w.dir.as_path());
     let mut parsed = Vec::new();
     for (state, rev) in [
         ("before", format!("{commit}^")),
@@ -117,6 +139,30 @@ pub fn values(
         text: render(&recipes, &touched, &names, &before, &after),
         broken,
     }))
+}
+
+/// The BitBake release branch an OE-Core release needs: the oldest
+/// `origin/X.Y` at or above its sanity.conf's BB_MIN_VERSION (2.8 for
+/// 2.8.1, 2.0 for kirkstone's 1.53.1).
+fn bitbake_branch(bitbake: &Path, oecore: &Path) -> Option<String> {
+    let conf = std::fs::read_to_string(oecore.join("meta/conf/sanity.conf")).ok()?;
+    let min = conf
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("BB_MIN_VERSION"))?
+        .trim_start_matches([' ', '='])
+        .trim_matches(['"', ' ']);
+    let version = |v: &str| -> Option<(u32, u32)> {
+        let mut it = v.split('.');
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+    };
+    let min = version(min)?;
+    git_out(bitbake, &["branch", "-r", "--format=%(refname:short)"])
+        .ok()?
+        .lines()
+        .filter_map(|b| Some((version(b.strip_prefix("origin/")?)?, b.to_string())))
+        .filter(|(v, _)| *v >= min)
+        .min()
+        .map(|(_, b)| b)
 }
 
 /// A detached worktree, removed when dropped.
@@ -499,6 +545,49 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stable_core_gets_its_bitbake_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bb = tmp.path().join("bb");
+        let git = |dir: &Path, args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(dir)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        std::fs::create_dir_all(&bb).unwrap();
+        git(&bb, &["init", "-q"]);
+        git(&bb, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        for b in ["2.0", "2.8", "2.10"] {
+            git(
+                &bb,
+                &["update-ref", &format!("refs/remotes/origin/{b}"), "HEAD"],
+            );
+        }
+        let core = tmp.path().join("oe");
+        std::fs::create_dir_all(core.join("meta/conf")).unwrap();
+        let min = |v: &str| {
+            std::fs::write(
+                core.join("meta/conf/sanity.conf"),
+                format!("BB_MIN_VERSION = \"{v}\"\n"),
+            )
+            .unwrap()
+        };
+        min("2.8.1");
+        assert_eq!(bitbake_branch(&bb, &core).as_deref(), Some("origin/2.8"));
+        min("1.53.1");
+        assert_eq!(bitbake_branch(&bb, &core).as_deref(), Some("origin/2.0"));
+        min("2.19.1");
+        assert_eq!(bitbake_branch(&bb, &core), None);
+    }
 
     #[test]
     fn names_come_from_changed_lines_only() {
