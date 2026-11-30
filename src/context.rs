@@ -55,7 +55,7 @@ pub struct Item {
 }
 
 impl PatchContext {
-    fn add(&mut self, kind: &str, path: &str, text: &str) {
+    pub(crate) fn add(&mut self, kind: &str, path: &str, text: &str) {
         if self.items.iter().any(|i| i.kind == kind && i.path == path) {
             return;
         }

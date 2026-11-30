@@ -1,0 +1,518 @@
+//! Final variable values from BitBake for layer 2 (designs/PHASE4.md §10):
+//! the recipes a patch touches, parsed before and after it, so the model
+//! reads what a variable ends up as instead of guessing.
+//!
+//! Parsing runs the recipes' Python, which comes from the patch. It runs
+//! only where nothing else can be reached: in the check container, which
+//! has no network and no secret (BODNUTI_SANDBOXED), or under bwrap with
+//! no network and only the trees it needs. Without either it does not run.
+//! The values go into the request as untrusted text.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::context::git_out;
+
+const HELPER: &str = include_str!("../assets/bitbake_values.py");
+/// Seconds a parse may take; a configuration and a few recipes take 2.
+const TIMEOUT: &str = "120";
+/// Recipes parsed for one class or include, found with git grep.
+const USERS: usize = 3;
+const NAMES: usize = 30;
+const VALUE_CAP: usize = 300;
+/// Always shown: what most false findings guessed.
+const ALWAYS: [&str; 5] = ["PACKAGECONFIG", "DEPENDS", "PACKAGES", "S", "LICENSE"];
+
+/// What layer 2 adds: one context item, and the recipes that no longer
+/// parse after the patch.
+pub struct Values {
+    pub text: String,
+    pub broken: Vec<(String, String)>,
+}
+
+#[derive(Default, Deserialize)]
+struct Parsed {
+    values: std::collections::BTreeMap<String, Variants>,
+    errors: std::collections::BTreeMap<String, String>,
+}
+
+type Variants =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Option<String>>>;
+
+/// The values for the patch `commit` in `tree`, with BitBake at `bitbake`
+/// and OE-Core at `oecore`. None when the patch touches no recipe, class
+/// or include.
+pub fn values(
+    tree: &Path,
+    commit: &str,
+    diff: &str,
+    bitbake: &Path,
+    oecore: &Path,
+) -> Result<Option<Values>> {
+    let touched: Vec<String> = git_out(tree, &["show", "--format=", "--name-only", commit])?
+        .lines()
+        .map(String::from)
+        .collect();
+    let recipes = recipes(tree, commit, &touched);
+    if recipes.is_empty() {
+        return Ok(None);
+    }
+    let mut names = ALWAYS.map(String::from).to_vec();
+    for n in names_in(diff) {
+        if !names.contains(&n) && names.len() < NAMES {
+            names.push(n);
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut parsed = Vec::new();
+    for (state, rev) in [
+        ("before", format!("{commit}^")),
+        ("after", commit.to_string()),
+    ] {
+        let dir = tmp.path().join(state);
+        git_out(
+            tree,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                "--quiet",
+                &path_str(&dir)?,
+                &rev,
+            ],
+        )?;
+        let result = parse(
+            &dir,
+            &recipes,
+            &names,
+            bitbake,
+            oecore,
+            &tmp.path().join(format!("build-{state}")),
+        );
+        let _ = git_out(tree, &["worktree", "remove", "--force", &path_str(&dir)?]);
+        parsed.push(result?);
+    }
+    let after = parsed.pop().unwrap_or_default();
+    let before = parsed.pop().unwrap_or_default();
+    if let Some(e) = after.errors.get("") {
+        bail!("the configuration did not parse: {e}");
+    }
+    let broken = recipes
+        .iter()
+        .filter_map(|r| {
+            let e = after.errors.get(r)?;
+            (!before.errors.contains_key(r)).then(|| (r.clone(), e.clone()))
+        })
+        .collect();
+    Ok(Some(Values {
+        text: render(&recipes, &names, &before, &after),
+        broken,
+    }))
+}
+
+fn path_str(p: &Path) -> Result<String> {
+    p.to_str()
+        .map(String::from)
+        .context("a temporary path that is not UTF-8")
+}
+
+/// The recipes to parse: those the patch touches, and for a class or an
+/// include up to USERS recipes that use it.
+fn recipes(tree: &Path, commit: &str, touched: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = touched
+        .iter()
+        .filter(|p| p.ends_with(".bb"))
+        .cloned()
+        .collect();
+    for path in touched {
+        let name = Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let pattern = if let Some(class) = name.strip_suffix(".bbclass") {
+            format!("^inherit .*\\b{class}\\b")
+        } else if name.ends_with(".inc") {
+            format!("^(require|include) .*{}", name.replace('.', "\\."))
+        } else {
+            continue;
+        };
+        let hits = git_out(
+            tree,
+            &["grep", "-l", "-E", "-e", &pattern, commit, "--", "*.bb"],
+        )
+        .unwrap_or_default();
+        for hit in hits
+            .lines()
+            .filter_map(|l| l.split_once(':').map(|(_, p)| p))
+            .take(USERS)
+        {
+            if !out.iter().any(|o| o == hit) {
+                out.push(hit.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Variables the patch assigns, or reads as `${NAME}` or `getVar("NAME")`,
+/// on the lines it changes; an override is kept (`RDEPENDS:${PN}`).
+fn names_in(diff: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let ok = |n: &str| {
+        let base = n.split(':').next().unwrap_or("");
+        base.len() > 1
+            && base.starts_with(|c: char| c.is_ascii_uppercase())
+            && base
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_:-${}".contains(c))
+    };
+    let mut add = |n: &str| {
+        if ok(n) && !out.iter().any(|o: &String| o == n) {
+            out.push(n.to_string());
+        }
+    };
+    for line in diff.lines() {
+        let Some(code) = line.strip_prefix(['+', '-']) else {
+            continue;
+        };
+        if code.starts_with(['+', '-']) {
+            continue;
+        }
+        if let Some(lhs) = code.split(['=', '?', '.', '+']).next() {
+            let lhs = lhs.trim();
+            if !lhs.contains(' ') && code.contains('=') {
+                add(lhs);
+            }
+        }
+        for (open, close) in [("${", "}"), ("getVar(\"", "\""), ("getVar('", "'")] {
+            let mut rest = code;
+            while let Some(i) = rest.find(open) {
+                rest = &rest[i + open.len()..];
+                if let Some(j) = rest.find(close) {
+                    add(&rest[..j]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Runs the helper on the worktree `dir` in a sandbox.
+fn parse(
+    dir: &Path,
+    recipes: &[String],
+    names: &[String],
+    bitbake: &Path,
+    oecore: &Path,
+    build: &Path,
+) -> Result<Parsed> {
+    std::fs::create_dir_all(build)?;
+    let layers = layers(dir, oecore, recipes);
+    let paths: Vec<String> = recipes
+        .iter()
+        .map(|r| dir.join(r).display().to_string())
+        .collect();
+    let input = json!({
+        "bitbake": bitbake, "build": build, "tree": dir, "layers": layers,
+        "recipes": paths, "names": names,
+    });
+    let mut cmd = sandbox(&[bitbake, oecore, dir], build)?;
+    cmd.args(["timeout", TIMEOUT, "python3", "-I", "-c", HELPER])
+        .current_dir(build)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().context("starting the BitBake parse")?;
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .context("stdin")?
+        .write_all(input.to_string().as_bytes())?;
+    let out = child.wait_with_output()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let Some(line) = stdout
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("BODNUTI-JSON: "))
+    else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!(
+            "the BitBake parse gave no answer: {}",
+            err.lines().last().unwrap_or("no output")
+        );
+    };
+    let mut parsed: Parsed = serde_json::from_str(line)?;
+    // Back to the paths in the tree, the same before and after.
+    let prefix = format!("{}/", dir.display());
+    let strip = |p: String| p.strip_prefix(&prefix).map(String::from).unwrap_or(p);
+    parsed.values = parsed
+        .values
+        .into_iter()
+        .map(|(k, v)| (strip(k), v))
+        .collect();
+    parsed.errors = parsed
+        .errors
+        .into_iter()
+        .map(|(k, v)| (strip(k), v))
+        .collect();
+    Ok(parsed)
+}
+
+/// The fewest layers that parse `recipes`: OE-Core's meta, each recipe's
+/// own layer and the layers it depends on (LAYERDEPENDS) that are in the
+/// same tree. A dependency outside the tree makes the configuration fail,
+/// and then there are no values rather than values from a guessed setup.
+fn layers(dir: &Path, oecore: &Path, recipes: &[String]) -> Vec<PathBuf> {
+    if dir.join("meta/classes-global").is_dir() {
+        return vec![dir.join("meta")];
+    }
+    // Every layer in the tree, by collection name.
+    let mut known = std::collections::BTreeMap::new();
+    let mut candidates = vec![dir.to_path_buf()];
+    candidates.extend(
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path()),
+    );
+    for p in candidates {
+        if let Ok(conf) = std::fs::read_to_string(p.join("conf/layer.conf")) {
+            for c in assigned(&conf, "BBFILE_COLLECTIONS").split_whitespace() {
+                known.insert(c.to_string(), (p.clone(), conf.clone()));
+            }
+        }
+    }
+    let mut out = vec![oecore.join("meta")];
+    let mut todo: Vec<String> = known
+        .iter()
+        .filter(|(_, (p, _))| recipes.iter().any(|r| dir.join(r).starts_with(p)))
+        .map(|(c, _)| c.clone())
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(c) = todo.pop() {
+        let Some((p, conf)) = known.get(&c) else {
+            continue;
+        };
+        if !seen.insert(c.clone()) {
+            continue;
+        }
+        if !out.contains(p) {
+            out.push(p.clone());
+        }
+        for dep in assigned(conf, &format!("LAYERDEPENDS_{c}")).split_whitespace() {
+            // "meta-python:2" style version pins and "core" (OE-Core).
+            todo.push(dep.split(':').next().unwrap_or("").to_string());
+        }
+    }
+    out
+}
+
+/// The words a layer.conf assigns or appends to `var`, without expanding.
+fn assigned(conf: &str, var: &str) -> String {
+    conf.lines()
+        .filter_map(|l| {
+            let rest = l.trim_start().strip_prefix(var)?;
+            let rest = rest
+                .trim_start()
+                .trim_start_matches(['+', '?', ':', '.'])
+                .strip_prefix('=')?;
+            Some(rest.trim().trim_matches('"').to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The command prefix that keeps the parse from the network and from
+/// everything but `ro` (read-only) and `rw`: none inside the check
+/// container, bwrap elsewhere.
+fn sandbox(ro: &[&Path], rw: &Path) -> Result<Command> {
+    if std::env::var_os("BODNUTI_SANDBOXED").is_some() {
+        return Ok(Command::new("env"));
+    }
+    if Command::new("bwrap").arg("--version").output().is_err() {
+        bail!("no sandbox: run in the check container, or install bwrap");
+    }
+    let mut cmd = Command::new("bwrap");
+    cmd.args(["--unshare-all", "--die-with-parent", "--new-session"])
+        .args(["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"])
+        .args([
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+        ])
+        .args([
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/sbin",
+            "/sbin",
+        ])
+        .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]);
+    for p in ro {
+        cmd.arg("--ro-bind").arg(p).arg(p);
+    }
+    // A worktree's .git names the repository's git directory.
+    for p in ro {
+        if let Ok(gitdir) = git_out(p, &["rev-parse", "--git-common-dir"]) {
+            let g = p.join(gitdir.trim());
+            cmd.arg("--ro-bind-try").arg(&g).arg(&g);
+        }
+    }
+    cmd.arg("--bind").arg(rw).arg(rw).arg("--");
+    Ok(cmd)
+}
+
+/// One block per recipe: each value after the patch, with the value
+/// before it when that differs, and a variant's value when it differs
+/// from the target's.
+fn render(recipes: &[String], names: &[String], before: &Parsed, after: &Parsed) -> String {
+    let quote = |v: &Option<String>| match v {
+        None => "unset".to_string(),
+        Some(v) => {
+            let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut s: String = v.chars().take(VALUE_CAP).collect();
+            if s.len() < v.len() {
+                s.push_str(" [...]");
+            }
+            format!("\"{s}\"")
+        }
+    };
+    let mut out = String::new();
+    for r in recipes {
+        out.push_str(&format!("{r}\n"));
+        if let Some(e) = after.errors.get(r) {
+            out.push_str(&format!("  does not parse after the patch: {e}\n"));
+            continue;
+        }
+        let Some(variants) = after.values.get(r) else {
+            continue;
+        };
+        let target = variants.get("target");
+        // The target first, then the variants where they differ.
+        let order = variants
+            .iter()
+            .filter(|(v, _)| *v == "target")
+            .chain(variants.iter().filter(|(v, _)| *v != "target"));
+        for n in names {
+            for (variant, values) in order.clone() {
+                let Some(v) = values.get(n) else { continue };
+                if variant != "target" && target.and_then(|t| t.get(n)) == Some(v) {
+                    continue;
+                }
+                let label = if variant == "target" {
+                    n.clone()
+                } else {
+                    format!("{n} ({variant})")
+                };
+                let was = before
+                    .values
+                    .get(r)
+                    .and_then(|b| b.get(variant))
+                    .and_then(|b| b.get(n));
+                match was {
+                    Some(w) if w != v => out.push_str(&format!(
+                        "  {label} = {} (before: {})\n",
+                        quote(v),
+                        quote(w)
+                    )),
+                    _ => out.push_str(&format!("  {label} = {}\n", quote(v))),
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_come_from_changed_lines_only() {
+        let diff = "+PACKAGECONFIG[hotdoc] = \"-Dhotdoc=enabled,-Dhotdoc=disabled,hotdoc-native\"\n\
+                    -RDEPENDS:${PN} += \"perl\"\n\
+                    +    d.getVar('HOST_CC_ARCH')\n\
+                     S = \"${WORKDIR}/git\"\n\
+                    ++++ b/x.patch\n\
+                    +lower = 1\n";
+        let names = names_in(diff);
+        assert!(names.contains(&"RDEPENDS:${PN}".to_string()), "{names:?}");
+        assert!(names.contains(&"HOST_CC_ARCH".to_string()), "{names:?}");
+        assert!(names.contains(&"PN".to_string()), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "S" || n == "WORKDIR" || n == "lower"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn only_the_recipe_layer_and_its_dependencies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layer = |name: &str, conf: &str| {
+            std::fs::create_dir_all(tmp.path().join(name).join("conf")).unwrap();
+            std::fs::write(tmp.path().join(name).join("conf/layer.conf"), conf).unwrap();
+        };
+        layer(
+            "meta-oe",
+            "BBFILE_COLLECTIONS += \"openembedded-layer\"\nLAYERDEPENDS_openembedded-layer = \"core\"\n",
+        );
+        layer(
+            "meta-python",
+            "BBFILE_COLLECTIONS += \"meta-python\"\nLAYERDEPENDS_meta-python = \"core openembedded-layer:1\"\n",
+        );
+        layer("meta-gnome", "BBFILE_COLLECTIONS += \"gnome-layer\"\n");
+        let got = layers(
+            tmp.path(),
+            Path::new("/oe"),
+            &["meta-python/recipes-devtools/x/x.bb".into()],
+        );
+        let names: Vec<_> = got
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, ["meta", "meta-python", "meta-oe"]);
+    }
+
+    #[test]
+    fn a_changed_value_shows_what_it_was() {
+        let mut before = Parsed::default();
+        let mut after = Parsed::default();
+        let v = |s: &str| {
+            [("S".to_string(), Some(s.to_string()))]
+                .into_iter()
+                .collect()
+        };
+        before.values.insert(
+            "a.bb".into(),
+            [("target".to_string(), v("x"))].into_iter().collect(),
+        );
+        after.values.insert(
+            "a.bb".into(),
+            [
+                ("target".to_string(), v("y")),
+                ("native".to_string(), v("y")),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let text = render(&["a.bb".into()], &["S".into()], &before, &after);
+        assert_eq!(text, "a.bb\n  S = \"y\" (before: \"x\")\n");
+        after.errors.insert("b.bb".into(), "ParseError".into());
+        let text = render(&["b.bb".into()], &["S".into()], &before, &after);
+        assert!(text.contains("does not parse after the patch: ParseError"));
+    }
+}

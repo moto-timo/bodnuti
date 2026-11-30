@@ -206,7 +206,10 @@ git clone https://git.yoctoproject.org/wic ~/cache/wic
 ```
 
 bodnuti writes temporary worktrees into these clones' `.git` and removes
-them when a check ends. Nobody should work in them by hand.
+them when a check ends. Nobody should work in them by hand. With model
+review on, the check container also mounts `~/cache/bitbake` read-only and
+parses the recipes a patch touches with it (designs/PHASE4.md §10); its
+checkout must follow master, as step 7 does.
 
 ## 6. Running a check
 
@@ -278,7 +281,7 @@ Description=Update bodnuti layer clones
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for r in %h/cache/*; do git -C "$r" fetch --quiet --prune --all; done'
+ExecStart=/bin/sh -c 'for r in %h/cache/*; do git -C "$r" fetch --quiet --prune --all; done; git -C %h/cache/bitbake merge --ff-only --quiet origin/master'
 ```
 
 and `~/.config/systemd/user/bodnuti-fetch.timer`:

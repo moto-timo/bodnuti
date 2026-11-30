@@ -471,7 +471,16 @@ process limits on the container. Its output goes only into the request,
 as untrusted text like the mail.
 
 Not in scope: building (the AutoBuilder builds what is staged, §6.1),
-other machines or distros, a whole-world parse.
+other machines or distros, a whole-world parse, and layers from other
+repositories: only OE-Core and the patched repository's layers that the
+recipe's layer depends on are configured, so a layer that needs another
+repository gets no values instead of values from a guessed setup.
+BitBake follows master, so a series for an older branch may not parse;
+model review reviews master series only.
+
+Built on 30 November 2026: `src/bitbake.rs` and
+`assets/bitbake_values.py`, on with `BODNUTI_BITBAKE`; on orc's patch the
+values took 7 s of a 28 s check, most of it two worktrees of OE-Core.
 
 The AutoBuilder joins later in two places: a failure bodnuti pins on a
 series confirms a model finding in that recipe (`outcomes.rs`, §6.1),

@@ -1254,15 +1254,17 @@ const BYTES_PER_TOKEN_X2: usize = 5;
 const HEADROOM_TOKENS: usize = 2048;
 /// The context items a request can do without first: what the patch's
 /// files inherit and include, where its names are used, the previous
-/// version, the series, the docs, and last the files the patch touches.
+/// version, the series, the docs, BitBake's values, and last the files
+/// the patch touches.
 /// The patch itself always stays.
-const DROP_FIRST: [&str; 7] = [
+const DROP_FIRST: [&str; 8] = [
     "class",
     "require",
     "grep",
     "previous-version",
     "series",
     "docs",
+    "bitbake",
     "file",
 ];
 

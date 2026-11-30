@@ -2,6 +2,7 @@
 
 mod applied;
 mod autobuilder;
+mod bitbake;
 mod ci;
 mod context;
 mod cppcheck;
@@ -441,6 +442,11 @@ struct CheckArgs {
     /// target repository, when it is openembedded-core.
     #[arg(long, env = "BODNUTI_OECORE")]
     oecore: Option<PathBuf>,
+    /// A BitBake checkout: with the review context, add the final values
+    /// of the variables a patch touches, parsed before and after it in a
+    /// sandbox (designs/PHASE4.md §10). Unset: none.
+    #[arg(long, env = "BODNUTI_BITBAKE")]
+    bitbake: Option<PathBuf>,
     /// Also gather the context model review needs for each patch
     /// (designs/PHASE3.md §4) into the JSON report.
     #[arg(long)]
@@ -765,7 +771,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     let patchtest = Patchtest {
         python: python.clone(),
         oecore_target: same(&oecore, &args.repo),
-        oecore,
+        oecore: oecore.clone(),
         mbox_only: !args.kind.is_layer(),
     };
     let (mut findings, patchtest_counts) = match patchtest.run(&args.repo, &workspace.base, &series)
@@ -827,7 +833,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     });
     // Style findings are kept apart and not counted (designs/PHASE2.md
     // §6.1.1).
-    let (style, findings): (Vec<Finding>, Vec<Finding>) = findings
+    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings
         .into_iter()
         .partition(|f| f.tool == Tool::Oelint && oelint::is_style(&f.check));
     let mut context = Vec::new();
@@ -835,6 +841,31 @@ fn check(args: CheckArgs) -> Result<Report> {
         for a in &linted.applied {
             match context::gather(&workspace.path(), a.index, &a.commit) {
                 Ok(mut c) => {
+                    if let Some(bb) = &args.bitbake {
+                        match bitbake::values(&workspace.path(), &a.commit, &c.diff, bb, &oecore) {
+                            Ok(Some(v)) => {
+                                c.add("bitbake", "values", &v.text);
+                                for (recipe, error) in v.broken {
+                                    findings.push(Finding {
+                                        tool: Tool::Bodnuti,
+                                        check: "bodnuti.bitbake.parse".into(),
+                                        severity: finding::Severity::Error,
+                                        patch: Some(a.index),
+                                        file: Some(recipe),
+                                        line: None,
+                                        message: format!(
+                                            "BitBake no longer parses the recipe: {error}"
+                                        ),
+                                    });
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(err) => tool_errors.push(ToolError {
+                                tool: Tool::Bodnuti,
+                                message: format!("BitBake values for patch {}: {err:#}", a.index),
+                            }),
+                        }
+                    }
                     context::add_series(&mut c, &series);
                     if let Some(index) = &doc_index {
                         context::add_docs(&mut c, index);

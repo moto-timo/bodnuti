@@ -51,7 +51,10 @@ COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=build /src/target/release/bodnuti /usr/local/bin/bodnuti
 
+# The check runs with no network, no secret and read-only mounts, so
+# BitBake may parse a patch's recipes here (designs/PHASE4.md §10).
 ENV PATH=/opt/venv/bin:$PATH \
+    BODNUTI_SANDBOXED=1 \
     BODNUTI_SHELLCHECK=shellcheck \
     BODNUTI_PYTHON=/opt/venv/bin/python \
     BODNUTI_OELINT=/opt/venv/bin/oelint-adv \

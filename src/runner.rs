@@ -520,6 +520,14 @@ impl Runner<'_> {
                 ))
                 .args(["-e", "BODNUTI_OECORE=/oecore"]);
         }
+        // A BitBake clone in the cache gives model review the final
+        // values of the variables a patch touches (designs/PHASE4.md §10).
+        let bitbake = self.config.cache.join("bitbake");
+        if self.config.review.is_some() && bitbake.join("lib/bb").is_dir() {
+            cmd.arg("-v")
+                .arg(format!("{}:/bitbake:ro", bitbake.display()))
+                .args(["-e", "BODNUTI_BITBAKE=/bitbake"]);
+        }
         let kind = self.config.repos.get(repo).map_or(Kind::Layer, |r| r.kind);
         let trivy = self.config.cache.join(TRIVY_DB);
         if kind == Kind::DjangoApp && trivy.join("db/trivy.db").is_file() {

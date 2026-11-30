@@ -124,7 +124,9 @@ flowchart TD
 - **Layer 2** gathers context with no network and under a size cap: the
   files a patch touches, what they `require` and `inherit`, where the names
   it changes are used, and with `docs` the documentation and the
-  `bitbake.conf` value of each variable, class and task flag it changes.
+  `bitbake.conf` value of each variable, class and task flag it changes. With `BODNUTI_BITBAKE`
+  naming a BitBake checkout, BitBake parses the recipes it touches before
+  and after it, in a sandbox, and the request carries their final values.
 - **Layer 3** reviews the patch with sashiko's Yocto guides, its
   false-positive guide and severity scale (`guides`), not the review rules:
   with the rules in the request, local models checked patch headers field
