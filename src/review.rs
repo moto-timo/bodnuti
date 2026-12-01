@@ -1250,12 +1250,15 @@ const HEADROOM_TOKENS: usize = 2048;
 /// the patch touches.
 /// The patch itself always stays.
 const DROP_FIRST: [&str; 11] = [
+    // Search hits and documentation the model needs least: on the live
+    // preview, classes went first and took the context the patch's own
+    // code needed (issue #1).
+    "grep",
+    "docs",
     "class",
     "require",
-    "grep",
     "previous-version",
     "series",
-    "docs",
     "upstream-commit",
     "upstream-submission",
     "upstream-build-diff",
@@ -2577,12 +2580,12 @@ mod tests {
             fit(&c, &big, &[], None, false).unwrap().items.len(),
             big.items.len()
         );
-        // Room for all but the grep hits: the class goes first, then grep.
+        // Room for all but the grep hits: they go, the class stays.
         c.context_tokens = ((full - 20_000) * 2 / 5 + 1_000 + HEADROOM_TOKENS) as u32;
         let cut = fit(&c, &big, &[], None, false).unwrap();
         let kinds: Vec<&str> = cut.items.iter().map(|i| i.kind.as_str()).collect();
         assert!(
-            !kinds.contains(&"grep") && kinds.contains(&"file"),
+            !kinds.contains(&"grep") && kinds.contains(&"class") && kinds.contains(&"file"),
             "{kinds:?}"
         );
         // No room even for the patch: not reviewed rather than cut.
