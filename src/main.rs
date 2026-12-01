@@ -301,11 +301,17 @@ fn check_ready(
     // a run, so a new check does not hold the pages back for hours.
     let mut again = 0;
     for r in state.series.values_mut() {
-        if again < RECHECKS_PER_RUN
-            && r.status == watch::Status::Checked
-            && runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
-        {
+        let older = match r.status {
+            watch::Status::Checked => {
+                runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
+            }
+            // A failure may be one a newer bodnuti fixed.
+            watch::Status::Failed => r.failed_checks < report::CHECKS,
+            _ => false,
+        };
+        if again < RECHECKS_PER_RUN && older {
             r.status = watch::Status::Complete;
+            r.attempts = 0;
             again += 1;
         }
     }
@@ -333,6 +339,7 @@ fn check_ready(
             record.reason = Some(format!("{err:#}"));
             if record.attempts >= watch::MAX_ATTEMPTS {
                 record.status = watch::Status::Failed;
+                record.failed_checks = report::CHECKS;
             }
         }
         println!(
