@@ -660,7 +660,8 @@ class LocalFileMissing(Rule):
 # continued value (libmoo-perl's DESCRIPTION: "...\"Moose\" \), and the
 # crash takes every other rule's findings down with it. Patched here, as
 # bodnuti's rules are loaded into oelint-adv anyway: the rule skips such a
-# file. Drop this once oelint-adv fixes it.
+# file. Drop this once oelint-adv fixes it
+# (https://github.com/priv-kweihmann/oelint-adv/issues/967).
 def _guarded(check):
     def run(self, _file, stash):
         try:
