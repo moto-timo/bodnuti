@@ -211,7 +211,7 @@ impl Oelint {
         }
         let out = tempfile::NamedTempFile::new()?;
         let rules = custom_rules()?;
-        let status = Command::new(&self.program)
+        let run = Command::new(&self.program)
             .current_dir(tree)
             .args(["--quiet", "--relpaths", "--release", &self.release])
             .arg(format!(
@@ -222,12 +222,20 @@ impl Oelint {
             .args(["--outputformat", "gitlab-codequality", "--output"])
             .arg(out.path())
             .args(args)
-            .status()
+            // Its crash report goes to stdout, which in the container is
+            // the report bodnuti check --json writes.
+            .output()
             .with_context(|| format!("running {}", self.program))?;
         // 0 is clean and 1 means findings; anything else is a usage error or
         // a crash, which must not read as a clean result.
-        if !matches!(status.code(), Some(0 | 1)) {
-            bail!("{} exited with {status}", self.program);
+        if !matches!(run.status.code(), Some(0 | 1)) {
+            let said = String::from_utf8_lossy(&run.stdout);
+            bail!(
+                "{} exited with {}: {}",
+                self.program,
+                run.status,
+                said.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("")
+            );
         }
         let json = std::fs::read_to_string(out.path())?;
         if json.trim().is_empty() {

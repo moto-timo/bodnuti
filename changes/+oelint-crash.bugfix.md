@@ -1,0 +1,1 @@
+**check:** A crash of oelint-adv no longer leaves a series without any report: its crash message went to the container's output, ahead of the report, and is now part of the "oelint-adv exited" tool error.
