@@ -1295,10 +1295,9 @@ pub(crate) fn fit(
         })?;
         let item = ctx.items.remove(i);
         eprintln!(
-            "review: patch {}: left out {} {} ({} B) to fit context_tokens = {}",
+            "review: patch {}: left out {} ({} B) to fit context_tokens = {}",
             ctx.index,
-            item.kind,
-            item.path,
+            format!("{} {}", item.kind, item.path).trim_end(),
             item.text.len(),
             client.context_tokens
         );
