@@ -533,8 +533,8 @@ reasons found that day:
 
 With sourcetool v0.7.4, main verifies at SLSA Source Level 3 from the
 #29 merge commit (`667c450`) on, in the workflow and with sourcetool run
-locally. The workflow is on slsa-framework/actions v0.2.1, set to run
-sourcetool v0.7.4, and Dependabot follows the actions' releases.
+locally. The workflow is pinned to slsa-framework/actions v0.2.3, which
+runs sourcetool v0.7.4, and Dependabot follows the actions' releases.
 
 The `v0.2.0` tag has no tag provenance: the workflow's pinned release ran
 sourcetool v0.6.2, which fails on tags. The `v0.3.0` and `v0.4.0` tags
@@ -583,8 +583,6 @@ window held about eight sashiko reviews.
 - Watch for the cases only unit-tested so far: a BitBake series rescued by
   its staging branches, a late member reopening an unthreaded series, and a
   CodeQL alert on a line a checked series wrote.
-- Drop the SLSA Source workflow's `version` once slsa-framework/actions
-  defaults to sourcetool v0.7.4 or later.
 - Watch the new metadata checks (long lines, LIC_FILES_CHKSUM without
   `License-Update:`, CVE_CHECK_IGNORE) on the live reports for false
   alarms.
