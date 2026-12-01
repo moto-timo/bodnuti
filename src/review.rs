@@ -1435,10 +1435,14 @@ impl Store {
         }
         let queue = self.dir.join("queue");
         std::fs::create_dir_all(&queue)?;
-        let name = format!(
-            "{:012}-{}-{}-{:04}.json",
-            q.queued, q.list, q.root, q.context.index
-        );
+        // A series checked again replaces its patch's earlier entry.
+        let patch = format!("-{}-{}-{:04}.json", q.list, q.root, q.context.index);
+        for e in std::fs::read_dir(&queue)?.flatten() {
+            if e.file_name().to_str().is_some_and(|n| n.ends_with(&patch)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let name = format!("{:012}{patch}", q.queued);
         std::fs::write(queue.join(name), serde_json::to_vec(q)?)?;
         Ok(())
     }
@@ -1469,7 +1473,25 @@ impl Store {
                 })
                 .collect();
         paths.sort();
-        paths.into_iter().map(|(_, _, p)| p).collect()
+        // One entry a patch, the newest: queues before entries were
+        // replaced hold several.
+        let mut seen = std::collections::HashSet::new();
+        let mut newest = Vec::new();
+        let mut by_time = paths.clone();
+        by_time.sort_by_key(|(_, t, _)| *t);
+        for (_, _, p) in by_time {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !seen.insert(name.split_once('-').map_or(name, |(_, r)| r).to_string()) {
+                let _ = std::fs::remove_file(&p);
+            } else {
+                newest.push(p);
+            }
+        }
+        paths
+            .into_iter()
+            .map(|(_, _, p)| p)
+            .filter(|p| newest.contains(p))
+            .collect()
     }
 
     fn save(&self, q: &Queued, review: &Review) -> Result<()> {
@@ -2720,6 +2742,9 @@ mod tests {
             "the rate-limited patch stays queued"
         );
 
+        // A check again of a queued patch replaces its entry.
+        queue("new@x", now - 10, "bb");
+        assert_eq!(store.queued(0).len(), 1);
         // A resend of a reviewed patch-id is not queued again.
         queue("resend@x", now, "cc");
         assert_eq!(store.queued(0).len(), 1);
