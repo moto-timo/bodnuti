@@ -435,6 +435,14 @@ fn clone_url(url: &str) -> Option<String> {
     }
     for key in ["/commit/?", "/commit?"] {
         if let Some((base, _)) = url.split_once(key) {
+            // gcc's and sourceware's cgit serve no git; their clones are
+            // under /git/.
+            for host in ["https://gcc.gnu.org/cgit/", "https://sourceware.org/cgit/"] {
+                if let Some(name) = base.strip_prefix(host) {
+                    let root = &host[..host.len() - "cgit/".len()];
+                    return Some(format!("{root}git/{}.git", name.trim_end_matches('/')));
+                }
+            }
             return Some(base.to_string());
         }
     }
@@ -1268,6 +1276,18 @@ mod tests {
         assert_eq!(
             clone_url("https://sourceware.org/git/gitweb.cgi?p=x;h=abc"),
             None
+        );
+        assert_eq!(
+            clone_url("https://gcc.gnu.org/cgit/gcc/commit/?id=abc1234").as_deref(),
+            Some("https://gcc.gnu.org/git/gcc.git")
+        );
+        assert_eq!(
+            clone_url("https://sourceware.org/cgit/binutils-gdb/commit/?id=abc1234").as_deref(),
+            Some("https://sourceware.org/git/binutils-gdb.git")
+        );
+        assert_eq!(
+            clone_url("https://git.kernel.org/pub/scm/libs/l/l.git/commit/?id=abc1234").as_deref(),
+            Some("https://git.kernel.org/pub/scm/libs/l/l.git")
         );
     }
 
