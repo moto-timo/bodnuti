@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## bodnuti 0.5.1 (2026-11-30)
+
+### Other changes
+
+- **packaging:** anyhow 1.0.105, clap 4.6.10 and toml 1.2.3 in the wheels and the image, and sigstore/cosign-installer 4.1.4 for signing it. Tag provenance comes from slsa-framework/actions v0.2.3, which waits for the tagged commit's provenance instead of sometimes failing when a tag is pushed right after it.
+
+
 ## bodnuti 0.5.0 (2026-11-22)
 
 ### Features
