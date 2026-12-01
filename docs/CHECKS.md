@@ -15,7 +15,7 @@ the model only judges what needs the code understood
 | Checker | What | Counted | Where |
 |---|---|---|---|
 | patchtest | commit message, shortlog, Signed-off-by, and the `Upstream-Status`, `Signed-off-by` and `CVE:` headers of added `.patch` files | yes | `src/patchtest.rs` |
-| oelint-adv | its recipe, class, include and configuration rules | yes, except the style ids in `src/oelint.rs` `STYLE`; `homepageping` and `bbclass.underscores` are suppressed | `src/oelint.rs` |
+| oelint-adv | its recipe, class, include and configuration rules | yes, except the style ids in `src/oelint.rs` `STYLE`; `homepageping` and `bbclass.underscores` are suppressed; `vars.multilineindent` is patched to skip a value it would crash on | `src/oelint.rs` |
 | shellcheck | shell in task functions and shipped scripts, as `/bin/sh` | yes | `src/shell.rs` |
 | ruff | in a layer's Python (meta/lib/oe, oeqa, scripts): syntax errors, undefined names, comparisons always true or false (`E9,F63,F7,F82`) | yes | `src/ruff.rs`, `ruff::tests::a_layer_is_checked_for_bugs_only` |
 

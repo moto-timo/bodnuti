@@ -418,6 +418,13 @@ mod tests {
             "recipes/u/u/here.patch",
             "Upstream-Status: Inappropriate [oe specific]\n",
         );
+        // oelint-adv's multilineindent rule crashed on an escaped quote in
+        // a continued value, as in libmoo-perl's DESCRIPTION.
+        write(
+            "recipes/v/v_1.0.bb",
+            "SUMMARY = \"x\"\nDESCRIPTION = \"a subset of \\\"Moose\\\" \\\noptimised.\"\n\
+             LICENSE = \"MIT\"\nRDEPENDS:${PN} = \"bash\"\n",
+        );
         let o = Oelint {
             program,
             release: "latest".into(),
@@ -435,6 +442,7 @@ mod tests {
                     "recipes/s/s_1.0.bb".into(),
                     "recipes/t/t_1.0.bb".into(),
                     "recipes/u/u-native_1.0.bb".into(),
+                    "recipes/v/v_1.0.bb".into(),
                 ],
             )
             .unwrap();
@@ -460,6 +468,11 @@ mod tests {
         assert_eq!(
             ids("recipes/c/python3-construct_2.10.70.bb"),
             ["bodnuti.pv"]
+        );
+        assert_eq!(
+            ids("recipes/v/v_1.0.bb"),
+            ["bodnuti.bash-rdepends"],
+            "the other rules still run"
         );
         assert_eq!(
             ids("recipes/g/gst_1.0.bb"),

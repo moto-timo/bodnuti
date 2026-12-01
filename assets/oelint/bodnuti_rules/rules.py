@@ -654,3 +654,25 @@ class LocalFileMissing(Rule):
                 if not any(os.path.exists(os.path.join(d, name)) for d in dirs):
                     res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{NAME}", name))
         return res
+
+
+# oelint-adv's multilineindent rule crashes on an escaped quote in a
+# continued value (libmoo-perl's DESCRIPTION: "...\"Moose\" \), and the
+# crash takes every other rule's findings down with it. Patched here, as
+# bodnuti's rules are loaded into oelint-adv anyway: the rule skips such a
+# file. Drop this once oelint-adv fixes it.
+def _guarded(check):
+    def run(self, _file, stash):
+        try:
+            return check(self, _file, stash)
+        except ValueError:
+            return []
+    return run
+
+
+try:  # another oelint-adv version may name it otherwise
+    from oelint_adv.rule_base import rule_var_multilineindent as _mli
+
+    _mli.VarMultiLineIndent.check = _guarded(_mli.VarMultiLineIndent.check)
+except (ImportError, AttributeError):
+    pass
