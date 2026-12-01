@@ -220,6 +220,7 @@ impl Runner<'_> {
         // like a partly landed one, with the checks only: the model reviews
         // what is still under review (docs/CHECKS.md).
         let mut landed_again = false;
+        let mut landed_before = None;
         if pull.is_none() {
             let early = applied::landed(&repo, &base, &branch, &series, &ids, since)
                 .unwrap_or_else(|err| {
@@ -228,6 +229,9 @@ impl Runner<'_> {
                 });
             let all = !early.is_empty() && early.len() == series.patches.len();
             landed_again = all && dir.join("report.json").is_file();
+            if landed_again {
+                landed_before = Some(early.clone());
+            }
             if all && !landed_again {
                 record.applied = early;
                 record.status = Status::Applied;
@@ -363,6 +367,11 @@ impl Runner<'_> {
                 record.applied = landed;
             }
             Err(err) => eprintln!("bodnuti: {root}: matching landed patches: {err:#}"),
+        }
+        // Checked again before its landing: it stays landed as it was.
+        if let Some(early) = landed_before {
+            record.applied = early;
+            record.status = Status::Applied;
         }
         record.reason = pull
             .map(|pr| {
