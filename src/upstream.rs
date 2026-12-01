@@ -826,40 +826,6 @@ pub(crate) fn checks(repo: &Path, index: u32, commit: &str) -> Vec<Finding> {
         let Some(text) = blob(repo, commit, file) else {
             continue;
         };
-        if let Some((line, url)) = status_url(&text, "Backport")
-            && let Ok((_, hash)) = patch_url(&url)
-            && let Some(clone) = clone_url(&url)
-        {
-            // A host the layer never fetched from is not asked, silently.
-            if host(&url)
-                .and_then(|h| known_host(repo, commit, h))
-                .is_err()
-            {
-                continue;
-            }
-            let released = Ok(()).and_then(|()| {
-                let gitdir = git::run(
-                    repo,
-                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-                )
-                .map_err(|_| "no git dir".to_string())?;
-                releases(
-                    &Path::new(gitdir.trim()).join("bodnuti-upstream.git"),
-                    &clone,
-                    &hash,
-                )
-            });
-            match released {
-                Ok(text) if text.starts_with("No release tag") => found.push(finding(
-                    "bodnuti.upstream.backport-unreleased",
-                    file,
-                    line,
-                    format!("upstream commit {hash} is in no release yet ({}): its Upstream-Status is Accepted, not Backport", text.trim_start_matches("No release tag contains it; ")),
-                )),
-                Ok(_) => {}
-                Err(e) => eprintln!("bodnuti: {file}: which releases contain {hash}: {e}"),
-            }
-        }
         if let Some((line, url)) = status_url(&text, "Submitted")
             && let Some(api) = submission_api(&url)
         {

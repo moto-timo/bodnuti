@@ -36,9 +36,9 @@ only on patch files the series adds or whose header it changes.
   the change came from somewhere other than upstream's own repository: a
   bug tracker attachment, an unmerged or rejected pull request, or a
   branch that is not upstream's development branch. (A distribution's URL,
-  a Backport with nothing after it, and a commit no release contains are
-  reported by `bodnuti.backport-source` and
-  `bodnuti.upstream.backport-unreleased`.)
+  and a Backport with nothing after it are reported by
+  `bodnuti.backport-source`. A commit merged upstream but in no release
+  yet is a Backport too: OE-Core has no `Accepted` status.)
 - **Problem:** a backport is a commit merged upstream. Anything else is
   `Submitted`, `Pending`, `Denied` or `Inactive-Upstream`. A bare hash does
   not say which repository holds it.

@@ -607,8 +607,6 @@ of §7 and adds findings like any check, with `tool: Bodnuti`, so they
 count, show on the page and are compared base against head like the
 others:
 
-- `bodnuti.upstream.backport-unreleased`: the commit is in no release
-  tag of upstream; Accepted, not Backport.
 - `bodnuti.upstream.submission-merged`: the pull or merge request was
   merged; Backport with its commit.
 - `bodnuti.upstream.backport-differs`: the carried hunks are not the
@@ -624,13 +622,16 @@ too, with the network the user's machine has; `--offline` skips it.
 The model's request keeps the facts only where a rule cannot decide
 (hunks that differ with a reason given).
 
-Decided on 30 November 2026: on the host. Built are
-`backport-unreleased` and `submission-merged`; `backport-differs` waits,
+Decided on 30 November 2026: on the host. Built is
+`submission-merged`; `backport-differs` waits,
 as an adapted backport is common and its reason is often only in
 prose. A host the layer never fetched from is not asked and gives no
-error. On libjitterentropy 3.7.0's carried patch: "upstream commit
-a038d0c372f8 is in no release yet (the branches that do: master): its
-Upstream-Status is Accepted, not Backport".
+error. A `backport-unreleased` check, for a commit no release tag
+contains, was built and removed on 1 December 2026: OE-Core has no
+`Accepted` status (insane.bbclass and patchtest refuse it), and the
+style guide defines Backport as "accepted upstream and included in the
+next release", so an unreleased upstream commit is a Backport. It fired
+on webkitgtk's fix from the 2.42 branch after 2.42.5.
 
 ## 9. Questions
 

@@ -83,7 +83,6 @@ finding (`designs/PHASE4.md` §12). Tests:
 
 | Id | Reports | Severity |
 |---|---|---|
-| `bodnuti.upstream.backport-unreleased` | a `Backport` of an upstream commit no release tag contains: `Accepted`, not `Backport` (bluez5, libjitterentropy) | warning |
 | `bodnuti.upstream.submission-merged` | a `Submitted` pull or merge request upstream has merged: `Backport` of its commit | warning |
 
 When a check is added or changes what it reports, raise `report::CHECKS`:
