@@ -1,0 +1,1 @@
+**watch:** A series that failed is checked again, once, after an update of bodnuti that changes the checks, and a series checked again replaces its patches in the review queue instead of queuing them twice.
