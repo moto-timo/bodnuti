@@ -14,14 +14,14 @@ jobs:
       id-token: write # meeded to mint yokens for signing
     # v0.2.0 or later: v0.1.0's sourcetool v0.6.2 fails on tag pushes
     # ("evaluating the tag provenance metadata: nil statement").
+    # v0.2.2 or later: it runs sourcetool v0.7.4, the first release to set
+    # SLSA_SOURCE_SCS_VSA when issuing a commit's VSA; before that no commit
+    # rose above SLSA Source Level 1 (slsa-framework/source-tool#479). The
+    # pinned commit fixes the sourcetool version too.
     uses: slsa-framework/actions/.github/workflows/compute_slsa_source.yml@319b4deaa17afa912337a6f797b78fbe611eaf0a # v0.2.3
     # Pull requests land as merge commits: a rebase merge pushes several
     # commits at once, only the tip gets provenance, and the next commit's
     # provenance chain breaks, which caps main below SLSA Source Level 3.
     with:
       allow-merge-commits: true
-      # v0.7.4 or later: earlier releases never set SLSA_SOURCE_SCS_VSA when
-      # issuing a commit's VSA, so no commit rose above SLSA Source Level 1
-      # (slsa-framework/source-tool#479).
-      version: v0.7.4
 
