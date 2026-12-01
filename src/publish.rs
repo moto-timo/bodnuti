@@ -655,6 +655,26 @@ const STYLE: &str = r#"
     table.index td.when, table.index td.result, table.index td.model { white-space: normal; } }
 "#;
 
+/// Sorts the series table by the column clicked, again for the other way;
+/// the Model review column by its count.
+const SORT: &str = r#"<script>
+document.querySelectorAll("table.index th").forEach((th, i) => {
+  th.style.cursor = "pointer";
+  th.title = "Sort";
+  th.onclick = () => {
+    const body = th.closest("table").tBodies[0];
+    const key = r => r.cells[i].dataset.sort ?? r.cells[i].textContent.trim();
+    const up = th.dataset.up = th.dataset.up === "1" ? "0" : "1";
+    [...body.rows].slice(1).sort((a, b) => {
+      const x = key(a), y = key(b);
+      const n = x !== "" && y !== "" && !isNaN(x) && !isNaN(y) ? x - y : x.localeCompare(y);
+      return up === "1" ? n : -n;
+    }).forEach(r => body.appendChild(r));
+  };
+});
+</script>
+"#;
+
 /// The page frame. `root` is the relative path back to the site root;
 /// `refresh` reloads the page every five minutes, for the indexes.
 fn page(title: &str, root: &str, body: &str, generated: &str, refresh: bool) -> String {
@@ -744,8 +764,9 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
-             <td class=\"result {class}\">{label}</td><td class=\"model\">{}</td>\
+             <td class=\"result {class}\">{label}</td><td class=\"model\" data-sort=\"{}\">{}</td>\
              <td class=\"wide applied\">{}</td></tr>",
+            row.model.map_or("-1".to_string(), |n| n.to_string()),
             match row.model {
                 None => "&ndash;".to_string(),
                 Some(0) => "no findings".to_string(),
@@ -755,6 +776,7 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
         );
     }
     body.push_str("</table>\n");
+    body.push_str(SORT);
     let title = match list {
         Some(name) => format!("bodnuti: {}", escape(name)),
         None => "bodnuti".into(),
@@ -1488,7 +1510,7 @@ mod tests {
             model: None,
         };
         let html = index_page(&[row], None, "now");
-        assert!(!html.contains("<script>"), "{html}");
+        assert!(!html.contains("<script>alert"), "{html}");
         assert!(!html.contains("<b>"), "{html}");
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("<meta http-equiv=\"refresh\" content=\"300\">"));
@@ -1707,12 +1729,16 @@ mod tests {
         let rows = [row(None), row(Some(0)), row(Some(2))];
         let html = index_page_of(&rows.iter().collect::<Vec<_>>(), Some("l"), "now");
         assert!(html.contains("<th class=\"model\">Model review</th>"));
-        for cell in ["&ndash;", "no findings", "2 findings"] {
+        // Sorted by count, a dash first.
+        for (n, cell) in [(-1, "&ndash;"), (0, "no findings"), (2, "2 findings")] {
             assert!(
-                html.contains(&format!("<td class=\"model\">{cell}</td>")),
+                html.contains(&format!(
+                    "<td class=\"model\" data-sort=\"{n}\">{cell}</td>"
+                )),
                 "{cell}"
             );
         }
+        assert!(html.contains("table.index th"), "the table sorts");
     }
 
     #[test]
