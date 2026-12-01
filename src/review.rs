@@ -1443,16 +1443,33 @@ impl Store {
         Ok(())
     }
 
-    fn queued(&self) -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(self.dir.join("queue"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .collect();
+    /// The queue in review order: patches waited out first, as skipping
+    /// them costs nothing, then the newest, so a backlog of re-checked old
+    /// series never holds back the series just posted. A series' patches
+    /// stay in order.
+    fn queued(&self, now: u64) -> Vec<PathBuf> {
+        let mut paths: Vec<(bool, std::cmp::Reverse<u64>, PathBuf)> =
+            std::fs::read_dir(self.dir.join("queue"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "json"))
+                .map(|p| {
+                    // The name starts with the time it was queued.
+                    let t = p
+                        .file_name()
+                        .and_then(|n| n.to_str()?.split('-').next()?.parse().ok())
+                        .unwrap_or(0);
+                    (
+                        now.saturating_sub(t) <= MAX_AGE_SECS,
+                        std::cmp::Reverse(t),
+                        p,
+                    )
+                })
+                .collect();
         paths.sort();
-        paths
+        paths.into_iter().map(|(_, _, p)| p).collect()
     }
 
     fn save(&self, q: &Queued, review: &Review) -> Result<()> {
@@ -1506,7 +1523,7 @@ pub fn escalation_client(config: &ReviewConfig) -> Result<Option<Client>> {
     config.escalate.as_deref().map(Client::new).transpose()
 }
 
-/// The review step of a poll run: oldest patches first, until the time
+/// The review step of a poll run: newest patches first, until the time
 /// slice runs out or the endpoint says 429.
 pub fn run(config: &ReviewConfig, state: &Path, now: u64) -> Result<()> {
     let client = Client::new(config)?;
@@ -1674,7 +1691,7 @@ fn drain(
     let guides_dir = guides.as_deref();
     let mut reviewed = 0;
     let mut down = 0;
-    let queued = store.queued();
+    let queued = store.queued(now);
     for path in &queued {
         if Instant::now() >= deadline {
             break;
@@ -2651,7 +2668,7 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_runs_oldest_first_skips_stale_and_stops_at_429() {
+    fn the_queue_runs_newest_first_skips_stale_and_stops_at_429() {
         let state = tempfile::tempdir().unwrap();
         let store = Store::new(state.path());
         let now = 10 * MAX_AGE_SECS;
@@ -2693,37 +2710,37 @@ mod tests {
         let stale = &store.results("oe-core", "stale@x")[&1];
         assert!(matches!(stale.outcome, Outcome::Skipped { .. }));
         assert_eq!(
-            store.results("oe-core", "new@x")[&1].outcome,
+            store.results("oe-core", "later@x")[&1].outcome,
             Outcome::Reviewed
         );
-        assert!(store.results("oe-core", "later@x").is_empty());
+        assert!(store.results("oe-core", "new@x").is_empty());
         assert_eq!(
-            store.queued().len(),
+            store.queued(0).len(),
             1,
             "the rate-limited patch stays queued"
         );
 
         // A resend of a reviewed patch-id is not queued again.
-        queue("resend@x", now, "bb");
-        assert_eq!(store.queued().len(), 1);
+        queue("resend@x", now, "cc");
+        assert_eq!(store.queued(0).len(), 1);
         // A switch of model forgets the other model's results, once.
-        assert!(store.forget_other("oe-core", "new@x", "another-model"));
-        assert!(store.results("oe-core", "new@x").is_empty());
-        assert!(!store.forget_other("oe-core", "new@x", "another-model"));
+        assert!(store.forget_other("oe-core", "later@x", "another-model"));
+        assert!(store.results("oe-core", "later@x").is_empty());
+        assert!(!store.forget_other("oe-core", "later@x", "another-model"));
         // Unless another model reviewed it.
         let mut context = ctx();
         context.index = 1;
         let other = Queued {
             list: "oe-core".into(),
             root: "switch@x".into(),
-            patch_id: Some("bb".into()),
+            patch_id: Some("cc".into()),
             queued: now,
             layer1: vec![],
             context,
             repo: None,
         };
         store.enqueue(&other, "another-model").unwrap();
-        assert_eq!(store.queued().len(), 2);
+        assert_eq!(store.queued(0).len(), 2);
         assert_eq!(
             store.results("oe-core", "resend@x")[&1].outcome,
             Outcome::Reviewed
@@ -2773,7 +2790,7 @@ mod tests {
             4,
             "the third patch is not asked"
         );
-        assert_eq!(store.queued().len(), 3, "all stay queued for the next run");
+        assert_eq!(store.queued(0).len(), 3, "all stay queued for the next run");
     }
 
     #[test]
@@ -2811,7 +2828,7 @@ mod tests {
             far,
         )
         .unwrap();
-        assert_eq!(store.queued().len(), 1, "unjudged: stays queued");
+        assert_eq!(store.queued(0).len(), 1, "unjudged: stays queued");
         assert!(store.results("oe-core", "a@x").is_empty());
     }
 
