@@ -216,13 +216,19 @@ impl Runner<'_> {
         let last_seen = crate::lore::parse_time(&record.tracked.last_seen).unwrap_or(0);
         let since = last_seen.saturating_sub(applied::LANDED_BEFORE_CHECK_WINDOW_SECS);
         let mut before_landing = None;
+        // A landed series bodnuti checked before it landed is checked again
+        // like a partly landed one, with the checks only: the model reviews
+        // what is still under review (docs/CHECKS.md).
+        let mut landed_again = false;
         if pull.is_none() {
             let early = applied::landed(&repo, &base, &branch, &series, &ids, since)
                 .unwrap_or_else(|err| {
                     eprintln!("bodnuti: {root}: matching landed patches: {err:#}");
                     Default::default()
                 });
-            if !early.is_empty() && early.len() == series.patches.len() {
+            let all = !early.is_empty() && early.len() == series.patches.len();
+            landed_again = all && dir.join("report.json").is_file();
+            if all && !landed_again {
                 record.applied = early;
                 record.status = Status::Applied;
                 record.reason = Some(format!(
@@ -269,7 +275,10 @@ impl Runner<'_> {
             .collect();
         report.findings.extend(found);
         // The review context goes to the queue, not into the report.
-        let context = std::mem::take(&mut report.context);
+        let mut context = std::mem::take(&mut report.context);
+        if landed_again {
+            context.clear();
+        }
         // A re-check replaces the applied commits: the old ones' refs
         // would never be released.
         let before: Vec<String> = std::fs::read(dir.join("report.json"))

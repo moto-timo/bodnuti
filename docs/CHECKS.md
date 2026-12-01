@@ -87,8 +87,11 @@ finding (`designs/PHASE4.md` §12). Tests:
 | `bodnuti.upstream.submission-merged` | a `Submitted` pull or merge request upstream has merged: `Backport` of its commit | warning |
 
 When a check is added or changes what it reports, raise `report::CHECKS`:
-the watcher then checks open series again, twelve a run
-(`runner::tests::a_report_from_older_checks_is_told_apart`).
+the watcher then checks every series with an older report again, twelve a
+list and run (`runner::tests::a_report_from_older_checks_is_told_apart`).
+An open series is checked and reviewed as before; a landed one, against
+the branch before its first patch landed, with the checks only; a failed
+one gets one more try.
 
 ## What the model gets, and when it is skipped
 

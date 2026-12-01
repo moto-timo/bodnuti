@@ -296,13 +296,14 @@ fn check_ready(
             }
         }
     }
-    // An open series checked with older checks is checked again, so a new
-    // check reaches what is still under review. A landed one stays. A few
-    // a run, so a new check does not hold the pages back for hours.
+    // A series checked with older checks is checked again, so a new check
+    // reaches every report: an open one, and a landed one bodnuti checked
+    // before it landed, against the tree before it (checks only). A few a
+    // run, so a new check does not hold the pages back for hours.
     let mut again = 0;
     for r in state.series.values_mut() {
         let older = match r.status {
-            watch::Status::Checked => {
+            watch::Status::Checked | watch::Status::Applied => {
                 runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
             }
             // A failure may be one a newer bodnuti fixed.
