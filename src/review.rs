@@ -1332,10 +1332,11 @@ pub fn review(
     for attempt in 0..2 {
         let start = Instant::now();
         // With a seed the same request gets the same answer, so only two
-        // things are asked again: a quick 5xx, and an answer cut while
-        // reasoning, then without reasoning, for a plainer answer instead
-        // of none.
-        client.no_reasoning.set(attempt == 1 && last == CUT);
+        // things are asked again: a quick 5xx, and an answer with no
+        // content, cut while reasoning or ended after it, then without
+        // reasoning, for a plainer answer instead of none.
+        let empty = |e: &str| e == CUT || e == NO_MESSAGE;
+        client.no_reasoning.set(attempt == 1 && empty(&last));
         let reply = client.chat(&messages);
         client.no_reasoning.set(false);
         let reply = match reply {
@@ -1346,7 +1347,7 @@ pub fn review(
             Err(CallError::Unavailable(e)) if attempt == 1 || !e.starts_with("HTTP 5") => {
                 return Err(CallError::Unavailable(e));
             }
-            Err(CallError::Failed(e)) if attempt == 1 || e != CUT => {
+            Err(CallError::Failed(e)) if attempt == 1 || !empty(&e) => {
                 eprintln!(
                     "review: patch {}: {} failed after {:.1}s: {e}",
                     ctx.index,
@@ -1357,8 +1358,8 @@ pub fn review(
                 break;
             }
             Err(CallError::Unavailable(e) | CallError::Failed(e)) => {
-                // Asked again, after a cut answer without reasoning: say
-                // so, or the log shows only the plainer second answer.
+                // Asked again, after an empty answer without reasoning:
+                // say so, or the log shows only the plainer second answer.
                 eprintln!(
                     "review: patch {}: {}, attempt {} failed after {:.1}s: {e}",
                     ctx.index,
@@ -2481,6 +2482,15 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert!(seen[0].contains(r#""reasoning_effort":"high""#));
         assert!(seen[1].contains(r#""reasoning_effort":"none""#));
+        drop(seen);
+        // An answer that ends after reasoning with no content, too.
+        let empty = r#"{"choices":[{"message":{"content":""},"finish_reason":"stop"}],"usage":{}}"#;
+        let (url, seen) = stub(vec![(200, empty.into()), ok(&answer(vec![]))]);
+        let mut c = client(&url);
+        c.reasoning_effort = Some("high".into());
+        let r = review(&c, &ctx(), &[], None).unwrap();
+        assert_eq!(r.outcome, Outcome::Reviewed);
+        assert!(seen.lock().unwrap()[1].contains(r#""reasoning_effort":"none""#));
     }
 
     #[test]
