@@ -588,6 +588,7 @@ fn commit_url(config: &Config, repo: Option<&str>, commit: &str) -> Option<Strin
 const LOGO: &str = include_str!("../assets/logo.svg");
 
 const STYLE: &str = r#"
+  table.index th[data-mark]::after { content: " " attr(data-mark); opacity: .5; font-size: .8em; }
   :root { --bg: #fafaf7; --fg: #1d1d1f; --muted: #6b6b70; --accent: #1f4e8c;
           --ok: #2d7a3a; --warn: #9a6a00; --error: #b3261e; --line: #e2e2dc;
           --card: #ffffff; --code: #f3f3ee; --here: #fbecc8; }
@@ -658,9 +659,10 @@ const STYLE: &str = r#"
 /// Sorts the series table by the column clicked, again for the other way;
 /// the Model review column by its count.
 const SORT: &str = r#"<script>
-document.querySelectorAll("table.index th").forEach((th, i) => {
+document.querySelectorAll("table.index th").forEach((th, i, all) => {
   th.style.cursor = "pointer";
   th.title = "Sort";
+  th.dataset.mark = "\u21C5";
   th.onclick = () => {
     const body = th.closest("table").tBodies[0];
     const key = r => r.cells[i].dataset.sort ?? r.cells[i].textContent.trim();
@@ -670,6 +672,8 @@ document.querySelectorAll("table.index th").forEach((th, i) => {
       const n = x !== "" && y !== "" && !isNaN(x) && !isNaN(y) ? x - y : x.localeCompare(y);
       return up === "1" ? n : -n;
     }).forEach(r => body.appendChild(r));
+    all.forEach(h => { h.dataset.mark = "\u21C5"; });
+    th.dataset.mark = up === "1" ? "\u25B2" : "\u25BC";
   };
 });
 </script>
