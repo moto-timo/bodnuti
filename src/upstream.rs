@@ -3,8 +3,9 @@
 //!
 //! The recipe comes from the patch and is untrusted like the mail: only
 //! its first SRC_URI entry is read, with the file name's PV and BPN and
-//! nothing else expanded, and only a host the layer already fetches from
-//! is used. The source is stored as a git tree in the clone, so the tools
+//! OE-Core's mirror variables (`${KERNELORG_MIRROR}`) expanded and nothing
+//! else, and only a host the layer or OE-Core's bitbake.conf already
+//! fetches from is used. The source is stored as a git tree in the clone, so the tools
 //! read it with git and never follow a symlink.
 
 use std::path::Path;
@@ -27,6 +28,7 @@ enum Source {
 /// there is none.
 pub(crate) fn tree(repo: &Path, commit: &str, recipe: &str) -> Result<String, String> {
     let text = blob(repo, commit, recipe).ok_or("no such recipe")?;
+    let (text, mirrored) = mirrors(repo, commit, &text);
     let source = source(recipe, &text)?;
     let (key, host) = match &source {
         Source::Tarball { url, sha256 } => (sha256.clone(), host(url)?),
@@ -36,7 +38,9 @@ pub(crate) fn tree(repo: &Path, commit: &str, recipe: &str) -> Result<String, St
     if let Ok(oid) = git::run(repo, &["rev-parse", "--verify", "-q", &name]) {
         return Ok(oid);
     }
-    known_host(repo, commit, host)?;
+    if !mirrored {
+        known_host(repo, commit, host)?;
+    }
     let oid = match source {
         Source::Tarball { url, sha256 } => tarball(repo, &url, &sha256)?,
         Source::Git { url, rev } => git_source(repo, &url, &rev)?,
@@ -98,6 +102,54 @@ fn git_source(repo: &Path, url: &str, rev: &str) -> Result<String, String> {
         return Err("could not unpack the source".into());
     }
     store_dir(repo, &dir, &tmp.path().join("index"))
+}
+
+/// `text` with OE-Core's `${*_MIRROR}` variables replaced by the values its
+/// bitbake.conf gives them, from `repo` at `commit` or, for another layer,
+/// the OE-Core clone beside it; and whether one was replaced. A mirror's
+/// host is one OE-Core fetches from, so it needs no further check.
+fn mirrors(repo: &Path, commit: &str, text: &str) -> (String, bool) {
+    const CONF: &str = "meta/conf/bitbake.conf";
+    if !text.contains("_MIRROR}") {
+        return (text.to_string(), false);
+    }
+    let Some(conf) = blob(repo, commit, CONF)
+        .or_else(|| blob(&repo.parent()?.join("openembedded-core"), "HEAD", CONF))
+    else {
+        return (text.to_string(), false);
+    };
+    expand_mirrors(text, &conf)
+}
+
+/// `text` with each `${*_MIRROR}` bitbake.conf's text `conf` sets to a
+/// plain URL replaced, and whether one was.
+fn expand_mirrors(text: &str, conf: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut used = false;
+    while let Some(start) = rest.find("${") {
+        let Some(len) = rest[start..].find('}') else {
+            break;
+        };
+        let name = &rest[start + 2..start + len];
+        let url = name
+            .ends_with("_MIRROR")
+            .then(|| value(conf, name))
+            .flatten()
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .filter(|u| !u.contains(['$', '"', ' ', '\'']));
+        out.push_str(&rest[..start]);
+        match url {
+            Some(url) => {
+                out.push_str(url.trim_end_matches('/'));
+                used = true;
+            }
+            None => out.push_str(&rest[start..=start + len]),
+        }
+        rest = &rest[start + len + 1..];
+    }
+    out.push_str(rest);
+    (out, used)
 }
 
 /// The source the first SRC_URI entry of `text` names.
@@ -943,6 +995,34 @@ fn trailers(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oe_core_mirrors_are_expanded_and_nothing_else() {
+        let conf = "KERNELORG_MIRROR = \"https://cdn.kernel.org/pub\"\n\
+                    GNU_MIRROR = \"https://ftpmirror.gnu.org/\"\n\
+                    EVIL_MIRROR = \"${TOPDIR}\"\n";
+        let recipe = "DEPENDS = \"${PN}-native\"\n\
+                      SRC_URI = \"${KERNELORG_MIRROR}/linux/utils/nfs-utils/${PV}/nfs-utils-${PV}.tar.xz\"\n";
+        let (text, used) = expand_mirrors(recipe, conf);
+        assert!(used);
+        assert!(text.contains("${PN}-native"), "{text}");
+        assert!(
+            text.contains("\"https://cdn.kernel.org/pub/linux/utils/nfs-utils/${PV}/"),
+            "{text}"
+        );
+        assert_eq!(
+            source("r/nfs-utils_3.1.1.bb", &(text + "SRC_URI[sha256sum] = \"" + &"a".repeat(64) + "\"\n"))
+                .map(|s| matches!(s, Source::Tarball { url, .. } if url == "https://cdn.kernel.org/pub/linux/utils/nfs-utils/3.1.1/nfs-utils-3.1.1.tar.xz")),
+            Ok(true)
+        );
+        assert_eq!(
+            expand_mirrors("${GNU_MIRROR}/x ${EVIL_MIRROR}/y ${NO_MIRROR}", conf),
+            (
+                "https://ftpmirror.gnu.org/x ${EVIL_MIRROR}/y ${NO_MIRROR}".into(),
+                true
+            )
+        );
+    }
 
     #[test]
     fn the_source_is_read_from_the_recipe_alone() {
