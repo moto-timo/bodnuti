@@ -679,3 +679,39 @@ that is not the tag's. Counted, either would flag accepted practice.
 They run with the other network checks (§12), on hosts the layer
 already fetches from.
 
+
+### 12.2 Carried patches that no longer apply (proposed)
+
+pseudo 1.99.2 (November 2026) moved SRCREV past a commit that already
+holds the change of a carried patch, `0001-makewrappers-...`; do_patch
+failed on the AutoBuilder a day later. The local model found it from the
+commit message's changelog; Claude with the plugin's rules, reading the
+same mail, did not. A fixed rule decides it, so it belongs in the checks
+(§0), not in the model's request.
+
+Proposal: for a version upgrade (the recipe renamed, or SRCREV or the
+tarball's sha256 changed), bodnuti already stores the new upstream tree
+(§7.1, `upstream::tree`). For each `file://*.patch` or `.diff` in the
+recipe's SRC_URI after the patch, with its `;striplevel=` and
+`;patchdir=`, run `git apply --check` of the carried patch against that
+tree, from an index built from it, never touching a work tree:
+
+- applies: nothing;
+- does not apply, and `git apply --check -R` does: the change is
+  upstream already; `bodnuti.upstream.patch-upstreamed`, an error, "drop
+  it from SRC_URI and the layer";
+- applies neither way: `bodnuti.upstream.patch-fails`, an error, "do_patch
+  will fail; refresh it".
+
+Counted, as a failing do_patch is a build failure. Limits: quilt and
+`git apply` differ on fuzz (BitBake's patch tool allows none since
+2023, so no more false than a build); a patch applied only under an
+override (`:append:class-native`) is checked like the others but named
+with that condition; recipes whose upstream source bodnuti cannot fetch
+(§7.1 hosts, variables it does not expand) are skipped as a tool error.
+To measure before building: the 2026 OE-Core upgrades whose v1 a
+maintainer or the AutoBuilder rejected for a failing patch, and 150
+merged upgrades for false findings.
+
+Question: run it on the host with the other network checks (§12), or
+give the container the upstream trees bodnuti already stored?
