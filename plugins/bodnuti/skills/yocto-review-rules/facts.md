@@ -26,3 +26,5 @@
   the cover letter or the series may say which change a patch needs.
 - A patch that refreshes an existing patch file (a version upgrade) is
   not the place to report what that file already lacked.
+- print() does nothing when sys.stdout is None, the usual way to silence
+  a module's output; only a direct sys.stdout.write() would fail.

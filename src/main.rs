@@ -477,6 +477,14 @@ struct CheckArgs {
     /// (designs/PHASE3.md §4) into the JSON report.
     #[arg(long)]
     review_context: bool,
+    /// Print to stderr the facts model review gathers for each patch, for a
+    /// reviewer to read: the upstream commit a Backport names compared with
+    /// the carried hunks, a Submitted request's code and whether it merged,
+    /// what an upgrade changes in upstream's build files, and with
+    /// BODNUTI_BITBAKE the final values of the variables the patch touches.
+    /// The Claude Code plugin passes them to Claude.
+    #[arg(long)]
+    facts: bool,
     /// With --review: review only these patches, by number (e.g. 2,5), to
     /// measure a model on chosen patches of a long series.
     #[arg(long, value_delimiter = ',')]
@@ -873,7 +881,7 @@ fn check(args: CheckArgs) -> Result<Report> {
         .into_iter()
         .partition(|f| f.tool == Tool::Oelint && oelint::is_style(&f.check));
     let mut context = Vec::new();
-    if args.review_context || args.review || args.review_requests.is_some() {
+    if args.review_context || args.review || args.review_requests.is_some() || args.facts {
         for a in &linted.applied {
             match context::gather(&workspace.path(), a.index, &a.commit) {
                 Ok(mut c) => {
@@ -921,6 +929,27 @@ fn check(args: CheckArgs) -> Result<Report> {
                     tool: Tool::Bodnuti,
                     message: format!("review context for patch {}: {err:#}", a.index),
                 }),
+            }
+        }
+    }
+    if args.facts {
+        for ctx in &mut context {
+            if !args.offline {
+                upstream::add_commits(ctx, &workspace.path());
+                upstream::add_build_diff(ctx, &workspace.path());
+            }
+            for item in ctx
+                .items
+                .iter()
+                .filter(|i| i.kind == "bitbake" || i.kind.starts_with("upstream-"))
+            {
+                eprintln!(
+                    "== facts, patch {}: {} {}\n{}\n",
+                    ctx.index,
+                    item.kind,
+                    item.path,
+                    item.text.trim_end()
+                );
             }
         }
     }

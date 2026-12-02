@@ -10,6 +10,11 @@ Each rule was raised by maintainers at least twice, and the author changed
 the code because of it. Every rule gives its trigger, what is wrong, the
 fix, when **not** to report it, and real quotes with the patch and month.
 
+Facts first: when the bodnuti skill can run, run it with `--facts` and
+read what it prints (the upstream commit a Backport names, compared with
+the carried hunks; what an upgrade changes in upstream's build files).
+They settle what the diff alone cannot.
+
 Read only the files for what the change touches, not all of them:
 
 | Change touches | Read |
