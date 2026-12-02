@@ -5,7 +5,8 @@
 # and the image its packages per platform, from trivy. The image is also
 # signed with cosign, keylessly, and the SBOMs are attached to the release.
 # The wheels and the image are built in the reusable workflows wheels.yml
-# and image.yml, which sign their provenance (SLSA Build Level 3).
+# and image.yml, which sign their provenance and their SBOM attestations
+# (SLSA Build Level 3); this workflow signs nothing.
 # Run by hand (workflow_dispatch), it builds everything and the crate SBOM,
 # and publishes, attests and signs nothing.
 name: Release
@@ -40,23 +41,9 @@ jobs:
           grep -q "^## bodnuti $version " NEWS.md \
             || { echo "NEWS.md has no section for $version" >&2; exit 1; }
 
-  # The wheels hold only the bodnuti binary, so their SBOM is its crates.
-  sbom:
-    name: crate SBOM
-    needs: version
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo install --locked cargo-sbom@0.10.0
-      - run: cargo sbom --output-format spdx_json_2_3 > "bodnuti-${{ needs.version.outputs.version }}.spdx.json"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sbom-crates
-          path: bodnuti-*.spdx.json
-
   # The wheels and the image are built, attested and signed in reusable
-  # workflows, so their provenance names those, not this one: SLSA Build
-  # Level 3.
+  # workflows, so their provenance and SBOM attestations name those, not
+  # this one, which signs nothing: SLSA Build Level 3.
   wheels:
     needs: version
     permissions:
@@ -65,6 +52,7 @@ jobs:
       attestations: write
     uses: ./.github/workflows/wheels.yml
     with:
+      sbom-name: bodnuti-${{ needs.version.outputs.version }}
       attest: ${{ github.ref_type == 'tag' }}
 
   image:
@@ -85,12 +73,10 @@ jobs:
   release:
     name: GitHub release
     if: github.ref_type == 'tag'
-    needs: [version, sbom, wheels, image]
+    needs: [version, wheels, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      id-token: write # Sigstore signs the SBOM attestation
-      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -103,10 +89,6 @@ jobs:
           pattern: sbom-*
           path: sbom
           merge-multiple: true
-      - uses: actions/attest@v4
-        with:
-          subject-path: dist/*.whl
-          sbom-path: sbom/bodnuti-${{ needs.version.outputs.version }}.spdx.json
       - name: notes from NEWS.md
         run: |
           awk -v v="## bodnuti ${{ needs.version.outputs.version }} " \
