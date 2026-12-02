@@ -1,0 +1,1 @@
+**publish:** Model findings are easier to see: a model review with findings opens on the series page instead of staying folded, and the series tables show a findings count in bold amber, set apart from "no findings" and the dash.

@@ -621,6 +621,7 @@ const STYLE: &str = r#"
   table.index th.applied { width: 8rem; } table.index th.model { width: 8rem; }
   table.index td.list, table.index td.author { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .clean { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--error); }
+  td.model.found { font-weight: 600; }
   code, pre { font: .88rem/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
   .superseded { opacity: .6; }
   .revision { border-left: 3px solid var(--line); padding-left: .75rem; margin: .5rem 0; }
@@ -768,8 +769,13 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
-             <td class=\"result {class}\">{label}</td><td class=\"model\" data-sort=\"{}\">{}</td>\
+             <td class=\"result {class}\">{label}</td><td class=\"model{}\" data-sort=\"{}\">{}</td>\
              <td class=\"wide applied\">{}</td></tr>",
+            // Findings stand out from "no findings" and the dash.
+            match row.model {
+                Some(n) if n > 0 => " warn found",
+                _ => " muted",
+            },
             row.model.map_or("-1".to_string(), |n| n.to_string()),
             match row.model {
                 None => "&ndash;".to_string(),
@@ -1315,8 +1321,14 @@ fn model_review_html(report: &Report, review: &Review) -> String {
             format!("<p class=\"muted\">{stats}</p>\n"),
         )
     };
+    // Findings show open; a review without any stays folded.
+    let open = if review.findings.is_empty() {
+        ""
+    } else {
+        " open"
+    };
     format!(
-        "<details class=\"style model\"><summary{title}>Model review ({model}): {summary}</summary>\n\
+        "<details class=\"style model\"{open}><summary{title}>Model review ({model}): {summary}</summary>\n\
          <p class=\"muted\">Found by a model, not checked by a person; not counted in the result.</p>\n\
          {line}{body}</details>\n"
     )
@@ -1552,12 +1564,12 @@ mod tests {
     }
 
     #[test]
-    fn model_review_is_collapsed_escaped_and_marked_unverified() {
+    fn model_review_with_findings_is_open_escaped_and_marked_unverified() {
         let r = report(vec![]);
         let html = model_review_html(&r, &model_review(review::Outcome::Reviewed));
         assert!(
             html.starts_with(
-                "<details class=\"style model\"><summary title=\"Prompt v2\">Model review (glm&lt;b&gt;): 1 finding</summary>"
+                "<details class=\"style model\" open><summary title=\"Prompt v2\">Model review (glm&lt;b&gt;): 1 finding</summary>"
             ),
             "{html}"
         );
@@ -1734,10 +1746,15 @@ mod tests {
         let html = index_page_of(&rows.iter().collect::<Vec<_>>(), Some("l"), "now");
         assert!(html.contains("<th class=\"model\">Model review</th>"));
         // Sorted by count, a dash first.
-        for (n, cell) in [(-1, "&ndash;"), (0, "no findings"), (2, "2 findings")] {
+        // Sorted by count, a dash first; findings stand out.
+        for (class, n, cell) in [
+            ("muted", -1, "&ndash;"),
+            ("muted", 0, "no findings"),
+            ("warn found", 2, "2 findings"),
+        ] {
             assert!(
                 html.contains(&format!(
-                    "<td class=\"model\" data-sort=\"{n}\">{cell}</td>"
+                    "<td class=\"model {class}\" data-sort=\"{n}\">{cell}</td>"
                 )),
                 "{cell}"
             );
