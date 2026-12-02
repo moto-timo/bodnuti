@@ -644,6 +644,7 @@ const STYLE: &str = r#"
   details.style { margin: .4rem 0 .8rem; }
   details.style > summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
   details.style[open] > summary { margin-bottom: .2rem; }
+  details.notes > summary { color: var(--warn); }
   p.explain { margin: -.4rem 0 .8rem 1rem; font-size: .9rem; }
   .excerpt .ln { display: inline-block; min-width: 3.5em; padding-right: .8rem; text-align: right;
                  color: var(--muted); user-select: none; }
@@ -1380,15 +1381,29 @@ fn review_stats(review: &Review) -> String {
 /// `<details>` element that opens without JavaScript (designs/PHASE2.md
 /// §6.1.1). Empty when there are none.
 fn style_list(record: &SeriesRecord, report: &Report, patch: Option<u32>) -> String {
-    let style: Vec<&Finding> = report.style.iter().filter(|f| f.patch == patch).collect();
-    if style.is_empty() {
-        return String::new();
+    // The upstream notes (code beside an upstream claim) are for a
+    // reviewer to look at: shown open, apart from the style notes.
+    let (notes, style): (Vec<&Finding>, Vec<&Finding>) = report
+        .style
+        .iter()
+        .filter(|f| f.patch == patch)
+        .partition(|f| f.check.starts_with("bodnuti.upstream."));
+    let mut out = String::new();
+    if !notes.is_empty() {
+        out.push_str(&format!(
+            "<details class=\"style notes\" open><summary>{}: does the code match its upstream claim? Not counted</summary>\n{}</details>\n",
+            plural(notes.len(), "upstream note"),
+            finding_list(record, report, &notes)
+        ));
     }
-    format!(
-        "<details class=\"style\"><summary>Show {}</summary>\n{}</details>\n",
-        plural(style.len(), "style finding"),
-        finding_list(record, report, &style)
-    )
+    if !style.is_empty() {
+        out.push_str(&format!(
+            "<details class=\"style\"><summary>Show {}</summary>\n{}</details>\n",
+            plural(style.len(), "style finding"),
+            finding_list(record, report, &style)
+        ));
+    }
+    out
 }
 
 /// One finding as a block (designs/PHASE2.md §6.1): a header with the
@@ -1561,6 +1576,22 @@ mod tests {
             escalation: None,
             seconds: 0,
         }
+    }
+
+    #[test]
+    fn upstream_notes_show_open_apart_from_style() {
+        let mut r = report(vec![]);
+        let mut note = apply_failure();
+        note.check = "bodnuti.upstream.backport-differs".into();
+        note.patch = Some(1);
+        r.style = vec![note];
+        let rec = record(Status::Checked, &[]);
+        let html = style_list(&rec, &r, Some(1));
+        assert!(
+            html.starts_with("<details class=\"style notes\" open><summary>1 upstream note"),
+            "{html}"
+        );
+        assert!(!html.contains("style finding"), "{html}");
     }
 
     #[test]
