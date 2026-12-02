@@ -1,1 +1,0 @@
-**packaging:** The wheels and the image are built and signed in reusable workflows, `wheels.yml` and `image.yml`, so their build provenance meets SLSA Build Level 3; `gh attestation verify --signer-workflow` checks it. The cosign certificate of the image now names `image.yml` instead of `release.yml` or `main-image.yml`: update the identity you verify against.

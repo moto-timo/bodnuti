@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## bodnuti 0.6.0 (2026-12-01)
+
+### Security
+
+- **packaging:** The wheels and the image are built and signed in reusable workflows, `wheels.yml` and `image.yml`, so their build provenance meets SLSA Build Level 3; `gh attestation verify --signer-workflow` checks it. The cosign certificate of the image now names `image.yml` instead of `release.yml` or `main-image.yml`: update the identity you verify against.
+
+
 ## bodnuti 0.5.1 (2026-11-30)
 
 ### Other changes

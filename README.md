@@ -92,7 +92,7 @@ patchtest and set `BODNUTI_OECORE` to it:
 ```
 docker run --rm \
     -v ~/cache/openembedded-core:/repo \
-    ghcr.io/moto-timo/bodnuti:0.5.0 check --repo /repo '<20261023192932.159420-1-peter.marko@siemens.com>'
+    ghcr.io/moto-timo/bodnuti:0.6.0 check --repo /repo '<20261023192932.159420-1-peter.marko@siemens.com>'
 ```
 
 `docker build -t bodnuti -f Containerfile .` builds the image from source.
@@ -162,7 +162,7 @@ kept in git notes, which the
 SLSA Source Level 3):
 
 ```
-sourcetool verify moto-timo/bodnuti --tag v0.5.0
+sourcetool verify moto-timo/bodnuti --tag v0.6.0
 ```
 
 ## License
