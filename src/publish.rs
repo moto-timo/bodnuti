@@ -1196,7 +1196,7 @@ fn findings_html(
         out.push_str("<h3>Fixes</h3>\n");
         for f in &report.fixed {
             // A fix's line is in the tree before the series; no excerpt.
-            out.push_str(&finding_block(report, f, "fixed", "sev-fixed", false));
+            out.push_str(&finding_block(report, f, "fixed", "sev-fixed", false, ""));
         }
     }
     if !report.tool_errors.is_empty() {
@@ -1250,7 +1250,7 @@ fn finding_list_noted(
             Severity::Info => "sev-info",
         };
         let badge = format!("{:?}", f.severity).to_lowercase();
-        out.push_str(&finding_block(report, f, &badge, class, true));
+        out.push_str(&finding_block(report, f, &badge, class, true, ""));
         for n in notes
             .iter()
             .filter(|n| n.check == f.check && n.file == f.file && n.line == f.line)
@@ -1296,7 +1296,14 @@ fn model_review_html(report: &Report, review: &Review) -> String {
                         ""
                     }
                 );
-                body.push_str(&finding_block(report, &m.finding, &badge, class, false));
+                body.push_str(&finding_block(
+                    report,
+                    &m.finding,
+                    &badge,
+                    class,
+                    false,
+                    &m.evidence,
+                ));
             }
             if review.findings.is_empty() {
                 body.push_str("<p class=\"muted\">No findings.</p>\n");
@@ -1408,8 +1415,16 @@ fn style_list(record: &SeriesRecord, report: &Report, patch: Option<u32>) -> Str
 
 /// One finding as a block (designs/PHASE2.md §6.1): a header with the
 /// badge, tool, check id and location; the message with its line breaks;
-/// and, with `excerpt`, the recorded lines of the patched file around it.
-fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt: bool) -> String {
+/// and, with `excerpt`, the recorded lines of the patched file around it,
+/// or a model's `quote`: the lines it cites, as the request held them.
+fn finding_block(
+    report: &Report,
+    f: &Finding,
+    badge: &str,
+    class: &str,
+    excerpt: bool,
+    quote: &str,
+) -> String {
     let mut out = format!("<div class=\"finding {class}\">\n<div class=\"finding-head\">");
     let _ = write!(
         out,
@@ -1441,6 +1456,13 @@ fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt
                 "<span class=\"{class}\"><span class=\"ln\">{number}</span>{}</span>",
                 escape(text)
             );
+        }
+        out.push_str("</pre>\n");
+    }
+    if !quote.trim().is_empty() {
+        out.push_str("<pre class=\"excerpt\">");
+        for text in quote.trim_matches('\n').lines() {
+            let _ = write!(out, "<span class=\"line\">{}</span>", escape(text));
         }
         out.push_str("</pre>\n");
     }
@@ -1605,6 +1627,17 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("not checked by a person"), "{html}");
+        // The lines a model quotes show as code, escaped like everything else.
+        let mut quoted = model_review(review::Outcome::Reviewed);
+        quoted.findings[0].evidence = "+DEPENDS += \"<x>\"\n+RDEPENDS += \"y\"\n".into();
+        let html = model_review_html(&r, &quoted);
+        assert!(
+            html.contains(
+                "<pre class=\"excerpt\"><span class=\"line\">+DEPENDS += &quot;&lt;x&gt;&quot;</span>\
+                 <span class=\"line\">+RDEPENDS += &quot;y&quot;</span></pre>"
+            ),
+            "{html}"
+        );
         let mut timed = model_review(review::Outcome::Reviewed);
         (timed.seconds, timed.prompt_tokens, timed.completion_tokens) = (754, 20000, 6000);
         timed.dropped = vec!["refuted by the check pass: x".into()];
