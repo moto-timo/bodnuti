@@ -138,13 +138,26 @@ pub fn values(
         .iter()
         .filter_map(|r| {
             let e = after.errors.get(r)?;
-            (!before.errors.contains_key(r)).then(|| (r.clone(), e.clone()))
+            (!before.errors.contains_key(r) && !unknown_cause(e)).then(|| (r.clone(), e.clone()))
         })
         .collect();
     Ok(Some(Values {
         text: render(&recipes, &touched, &names, &before, &after),
         broken,
     }))
+}
+
+/// A parse error that need not be the patch's: a recipe the patch deletes
+/// or renames, a file from a layer the minimal set leaves out, or BitBake's
+/// bare BBHandledException with no cause. Such an error is not a finding:
+/// on the live preview each one was false (pulseaudio removed, meta-ti's
+/// includes, elfutils' two :append lines).
+fn unknown_cause(error: &str) -> bool {
+    error.contains("FileNotFoundError")
+        || error.contains("Could not include")
+        || error.contains("Could not inherit")
+        || error.contains("not found in")
+        || error.trim().ends_with("BBHandledException")
 }
 
 /// The BitBake release branch an OE-Core release needs: the oldest
@@ -559,7 +572,11 @@ fn render(
     for r in recipes {
         let own = touched.contains(r);
         if let Some(e) = after.errors.get(r) {
-            out.push_str(&format!("{r}\n  does not parse after the patch: {e}\n"));
+            // An error that need not be the patch's would mislead the
+            // model as it did on elfutils: left out, with the values.
+            if !unknown_cause(e) {
+                out.push_str(&format!("{r}\n  does not parse after the patch: {e}\n"));
+            }
             continue;
         }
         let mut lines = String::new();
@@ -849,6 +866,20 @@ mod tests {
             text.contains("(without opengl) skipped: \"missing required distro feature 'opengl'\""),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_parse_error_of_unknown_cause_is_no_finding() {
+        assert!(unknown_cause(
+            "FileNotFoundError: [Errno 2] file /tmp/x/after/a_1.bb not found"
+        ));
+        assert!(unknown_cause(
+            "bb.parse.ParseError: ParseError at a.bb:13: Could not include required file x.inc"
+        ));
+        assert!(unknown_cause("BBHandledException"));
+        assert!(!unknown_cause(
+            "bb.data_smart.ExpansionError: Failure expanding variable SRC_URI"
+        ));
     }
 
     #[test]
