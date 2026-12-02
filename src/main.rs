@@ -877,9 +877,9 @@ fn check(args: CheckArgs) -> Result<Report> {
     }
     // Style findings are kept apart and not counted (designs/PHASE2.md
     // §6.1.1).
-    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings
-        .into_iter()
-        .partition(|f| f.tool == Tool::Oelint && oelint::is_style(&f.check));
+    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings.into_iter().partition(|f| {
+        (f.tool == Tool::Oelint && oelint::is_style(&f.check)) || upstream::is_note(&f.check)
+    });
     let mut context = Vec::new();
     if args.review_context || args.review || args.review_requests.is_some() || args.facts {
         for a in &linted.applied {

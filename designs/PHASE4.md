@@ -652,3 +652,30 @@ on webkitgtk's fix from the 2.42 branch after 2.42.5.
    style guide says `Backport` covers a commit "included in the next
    release", and `Accepted` was replaced by `Backport` in 3.2. bodnuti
    follows the guide unless OE maintainers say otherwise.
+
+### 12.1 Code that rides under an upstream link (built)
+
+A carried patch that names a real upstream commit but carries one more
+hunk looks clean to a reviewer who follows the link, and a version
+upgrade can set SRCREV to any commit while its file name claims a
+release. Both are supply-chain risks no BitBake check covers: the
+fetcher checks a tarball's sha256, which the same patch sets, and a git
+SRCREV against `tag=` only when the recipe has one.
+
+- `bodnuti.upstream.backport-differs`: the changed lines of the carried
+  patch that the commit its `Backport [URL]` names does not change,
+  whitespace collapsed, context and line numbers ignored.
+- `bodnuti.upstream.srcrev-tag`: for a recipe whose SRCREV the patch
+  sets, with a release version in its file name and no `tag=`, upstream
+  has a tag for that version and SRCREV is not its commit.
+
+Both are notes, shown with the style notes and not counted. Measured on
+2 December 2026: of 120 merged OE-Core backports from GitHub, 17 differ
+from their upstream commit, mostly conflicts resolved on an older tree
+(Makefile.am test lists, vendored paths), none with a word in the header
+that says so; of the few git recipes with a release version and no
+`tag=`, mesa-demos 9.0.0 and others already in the tree use a SRCREV
+that is not the tag's. Counted, either would flag accepted practice.
+They run with the other network checks (§12), on hosts the layer
+already fetches from.
+

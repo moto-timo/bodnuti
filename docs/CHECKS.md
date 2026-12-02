@@ -79,10 +79,14 @@ fetches from are asked; one that is not answering is a tool error, not a
 finding (`designs/PHASE4.md` §12). Tests:
 `upstream::tests::the_releases_that_contain_a_commit`,
 `network_checks_read_the_status_and_stay_with_known_hosts`,
-`a_submission_url_and_its_merge`.
+`a_submission_url_and_its_merge`,
+`a_backport_with_a_line_upstream_lacks_is_told_apart`,
+`tags_for_a_version_are_peeled_and_exact`.
 
 | Id | Reports | Severity |
 |---|---|---|
+| `bodnuti.upstream.backport-differs` | note, not counted: the changed lines of a `Backport` that its upstream commit does not change (§12.1) | info |
+| `bodnuti.upstream.srcrev-tag` | note, not counted: an upgraded git recipe without `tag=` whose SRCREV is not the commit of upstream's tag for its version (§12.1) | info |
 | `bodnuti.upstream.submission-merged` | a `Submitted` pull or merge request upstream has merged: `Backport` of its commit | warning |
 
 When a check is added or changes what it reports, raise `report::CHECKS`:

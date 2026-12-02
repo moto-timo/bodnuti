@@ -277,7 +277,11 @@ impl Runner<'_> {
             .iter()
             .flat_map(|a| crate::upstream::checks(&clone, a.index, &a.commit))
             .collect();
+        let (notes, found): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|f| crate::upstream::is_note(&f.check));
         report.findings.extend(found);
+        report.style.extend(notes);
         // The review context goes to the queue, not into the report.
         let mut context = std::mem::take(&mut report.context);
         if landed_again {
