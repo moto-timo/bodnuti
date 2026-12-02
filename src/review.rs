@@ -179,8 +179,10 @@ const CATEGORIES: [&str; 11] = [
 /// v2.2 the docs and the false-positive guide, v2.3 the review rules, and
 /// v2.4 moves the rules to the check pass, and v4 leaves to the checks
 /// what a fixed rule could find (`PHASE4.md` §0), and v5 names the five
-/// kinds of defect that only a review finds (§0.1).
-pub const PROMPT: &str = "v5";
+/// kinds of defect that only a review finds (§0.1), and v6 adds facts
+/// from live false findings. Raise it when the rules change, so reviews
+/// with findings are redone on the next check.
+pub const PROMPT: &str = "v6";
 
 /// The five classes are the plugin skill's `classes.md`, so Claude and
 /// bodnuti look for the same (designs/PHASE4.md §0.1).
@@ -1420,12 +1422,21 @@ impl Store {
 
     /// Queues a patch, or, when its patch-id was already reviewed by
     /// `model` (layer 0), copies that review instead. A review by another
-    /// model, such as one before a switch to a local one, is redone.
+    /// model, such as one before a switch to a local one, is redone; so
+    /// is one with findings made by another prompt, or whose evidence the
+    /// new request lacks, such as a parse error a fixed check no longer
+    /// reports. A clean review is kept: redoing it costs a review each.
     pub fn enqueue(&self, q: &Queued, model: &str) -> Result<()> {
         if let Some(seen) = q.patch_id.as_deref().and_then(|id| self.reviewed_path(id))
             && let Ok(earlier) = std::fs::read(&seen)
             && let Ok(mut review) = serde_json::from_slice::<Review>(&earlier)
             && review.model == model
+            && (review.findings.is_empty()
+                || review.prompt == PROMPT
+                    && review
+                        .findings
+                        .iter()
+                        .all(|f| quoted(&f.evidence, &q.context)))
         {
             let path = self.result_path(&q.list, &q.root, q.context.index);
             std::fs::create_dir_all(path.parent().context("result path")?)?;
@@ -2782,6 +2793,62 @@ mod tests {
             store.results("oe-core", "resend@x")[&1].outcome,
             Outcome::Reviewed
         );
+    }
+
+    #[test]
+    fn a_review_with_findings_is_redone_when_its_evidence_or_prompt_changed() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new(state.path());
+        let mut context = ctx();
+        context.index = 1;
+        let q = |root: &str, id: &str, context: PatchContext| Queued {
+            list: "oe-core".into(),
+            root: root.into(),
+            patch_id: Some(id.into()),
+            queued: 1,
+            layer1: vec![],
+            context,
+            repo: None,
+        };
+        let review = |id: &str, prompt: &str, evidence: Option<&str>| {
+            let findings: Vec<serde_json::Value> = evidence
+                .map(|e| {
+                    json!({"tool": "llm", "check": "llm.other", "severity": "error",
+                           "message": "m", "category": "other", "confidence": "high",
+                           "evidence": e})
+                })
+                .into_iter()
+                .collect();
+            let path = store.reviewed_path(id).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let r = json!({"index": 1, "model": "m", "status": "reviewed",
+                           "prompt": prompt, "findings": findings});
+            std::fs::write(path, r.to_string()).unwrap();
+        };
+        // Kept: no findings, even from an older prompt; or findings whose
+        // evidence is still in the request.
+        review("aa", "v1", None);
+        review("bb", PROMPT, Some("+DEPENDS += \"x\""));
+        store
+            .enqueue(&q("a@x", "aa", context.clone()), "m")
+            .unwrap();
+        store
+            .enqueue(&q("b@x", "bb", context.clone()), "m")
+            .unwrap();
+        assert!(store.queued(0).is_empty());
+        // Redone: evidence from a fact the new request lacks, or a finding
+        // from an older prompt.
+        review(
+            "cc",
+            PROMPT,
+            Some("does not parse after the patch: BBHandledException"),
+        );
+        review("dd", "v5", Some("+DEPENDS += \"x\""));
+        store
+            .enqueue(&q("c@x", "cc", context.clone()), "m")
+            .unwrap();
+        store.enqueue(&q("d@x", "dd", context), "m").unwrap();
+        assert_eq!(store.queued(0).len(), 2);
     }
 
     #[test]
