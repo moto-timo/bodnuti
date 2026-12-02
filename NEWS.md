@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## bodnuti 0.6.1 (2026-12-01)
+
+### Security
+
+- **packaging:** The SBOM attestation of the wheels is signed in `wheels.yml`, as their build provenance is, so `gh attestation verify --signer-workflow` with `wheels.yml` checks both; in 0.6.0 it was still signed by `release.yml`. No job of the Release workflow itself can sign anything any more.
+
+
 ## bodnuti 0.6.0 (2026-12-01)
 
 ### Security
