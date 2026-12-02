@@ -1,15 +1,20 @@
-# Builds the Linux wheels and, when attest is set, gives each SLSA build
-# provenance. A reusable workflow, called by Release, so the provenance is
-# signed by this workflow, not by its caller: SLSA Build Level 3 for GitHub
-# artifact attestations. gh attestation verify --signer-workflow
+# Builds the Linux wheels and their SPDX SBOM and, when attest is set, gives
+# each wheel SLSA build provenance and attests the SBOM to it. A reusable
+# workflow, called by Release, so both are signed by this workflow, not by
+# its caller: SLSA Build Level 3 for GitHub artifact attestations.
+# gh attestation verify --signer-workflow
 # moto-timo/bodnuti/.github/workflows/wheels.yml checks it.
 name: Wheels
 
 on:
   workflow_call:
     inputs:
+      sbom-name:
+        description: SBOM file name, before .spdx.json
+        type: string
+        required: true
       attest:
-        description: give each wheel build provenance
+        description: give each wheel build provenance and attest the SBOM
         type: boolean
         required: true
 
@@ -49,3 +54,34 @@ jobs:
         with:
           name: wheel-${{ matrix.target }}
           path: dist/*.whl
+
+  # The wheels hold only the bodnuti binary, so their SBOM is its crates.
+  sbom:
+    name: crate SBOM
+    needs: wheels
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # Sigstore signs the SBOM attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install --locked cargo-sbom@0.10.0
+      - env:
+          NAME: ${{ inputs.sbom-name }}
+        run: cargo sbom --output-format spdx_json_2_3 > "$NAME.spdx.json"
+      - uses: actions/download-artifact@v8
+        if: inputs.attest
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest@v4
+        if: inputs.attest
+        with:
+          subject-path: dist/*.whl
+          sbom-path: ${{ inputs.sbom-name }}.spdx.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-crates
+          path: ${{ inputs.sbom-name }}.spdx.json

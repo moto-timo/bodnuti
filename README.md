@@ -126,8 +126,9 @@ cosign signature. They are built and signed in the reusable workflows
 `wheels.yml` and `image.yml`, not in the Release workflow that calls them,
 which is what SLSA Build Level 3 asks of GitHub artifact attestations;
 `--signer-workflow` checks it. Releases up to 0.5.1 were signed by
-`release.yml` itself: verify those without `--signer-workflow`, and with
-`release\.yml` in place of `image\.yml` for cosign. The wheels' SBOM
+`release.yml` itself, as was the SBOM attestation of the 0.6.0 wheels:
+verify those without `--signer-workflow`, and with `release\.yml` in
+place of `image\.yml` for cosign. The wheels' SBOM
 lists the Rust crates in the bodnuti binary; the image's, one per
 platform, its Debian, Python and Go packages. The SBOMs are also attached to the GitHub release.
 
