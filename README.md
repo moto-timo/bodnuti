@@ -121,29 +121,36 @@ image; see [`plugins/bodnuti/README.md`](plugins/bodnuti/README.md):
 ## Verifying a release
 
 Each release's wheels and container image carry SLSA build provenance and
-an SPDX 2.3 SBOM, both signed through Sigstore by the Release workflow, and
-the image a keyless cosign signature. The wheels' SBOM lists the Rust
-crates in the bodnuti binary; the image's, one per platform, its Debian,
-Python and Go packages. The SBOMs are also attached to the GitHub release.
+an SPDX 2.3 SBOM, both signed through Sigstore, and the image a keyless
+cosign signature. They are built and signed in the reusable workflows
+`wheels.yml` and `image.yml`, not in the Release workflow that calls them,
+which is what SLSA Build Level 3 asks of GitHub artifact attestations;
+`--signer-workflow` checks it. Releases up to 0.5.1 were signed by
+`release.yml` itself: verify those without `--signer-workflow`, and with
+`release\.yml` in place of `image\.yml` for cosign. The wheels' SBOM
+lists the Rust crates in the bodnuti binary; the image's, one per
+platform, its Debian, Python and Go packages. The SBOMs are also attached to the GitHub release.
 
 ```
-gh attestation verify bodnuti-0.5.0-py3-none-manylinux_2_28_aarch64.whl --repo moto-timo/bodnuti
-gh attestation verify oci://ghcr.io/moto-timo/bodnuti:0.5.0 --repo moto-timo/bodnuti
-cosign verify ghcr.io/moto-timo/bodnuti:0.5.0 \
-  --certificate-identity-regexp '^https://github.com/moto-timo/bodnuti/\.github/workflows/release\.yml@refs/tags/v' \
+gh attestation verify bodnuti-0.6.0-py3-none-manylinux_2_28_aarch64.whl --repo moto-timo/bodnuti \
+  --signer-workflow moto-timo/bodnuti/.github/workflows/wheels.yml
+gh attestation verify oci://ghcr.io/moto-timo/bodnuti:0.6.0 --repo moto-timo/bodnuti \
+  --signer-workflow moto-timo/bodnuti/.github/workflows/image.yml
+cosign verify ghcr.io/moto-timo/bodnuti:0.6.0 \
+  --certificate-identity-regexp '^https://github.com/moto-timo/bodnuti/\.github/workflows/image\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/moto-timo/bodnuti:0.5.0 --repo moto-timo/bodnuti \
+gh attestation verify oci://ghcr.io/moto-timo/bodnuti:0.6.0 --repo moto-timo/bodnuti \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 The image of `main`, `ghcr.io/moto-timo/bodnuti:main` (and `:main-<commit>`),
-is built, attested and signed the same way by the Main image workflow on
-every push that changes what goes into it; its certificate names that
-workflow and `main`:
+is built, attested and signed the same way, by `image.yml` called from the
+Main image workflow, on every push that changes what goes into it; its
+certificate names `image.yml` and `main`:
 
 ```
 cosign verify ghcr.io/moto-timo/bodnuti:main \
-  --certificate-identity https://github.com/moto-timo/bodnuti/.github/workflows/main-image.yml@refs/heads/main \
+  --certificate-identity https://github.com/moto-timo/bodnuti/.github/workflows/image.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

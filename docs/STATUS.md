@@ -511,6 +511,14 @@ bodnuti 0.5.0 (22 November 2026) adds patchtest's metadata checks and the
 Claude Code plugin, takes oelint-adv 9.14.0 and djLint 1.54.0, and is the
 first release made at SLSA Source Level 3.
 
+From 0.6.0 the wheels and the image are built, attested and signed in the
+reusable workflows `wheels.yml` and `image.yml`, which the Release and
+Main image workflows call, so their build provenance meets SLSA Build
+Level 3: the signing identity is the reusable workflow, apart from the
+workflow that calls it. `gh attestation verify --signer-workflow` checks
+it, and the image's cosign certificate names `image.yml`; `README.md` has
+the commands. Releases up to 0.5.1 were signed by `release.yml` itself.
+
 The repository also produces SLSA source provenance, set up with the SLSA
 source tool: rulesets keep `main` and every tag from being deleted or
 rewritten, and a workflow writes signed source provenance and a

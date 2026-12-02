@@ -4,6 +4,8 @@
 # and an attested SPDX SBOM: the wheels the Rust crates, from cargo-sbom,
 # and the image its packages per platform, from trivy. The image is also
 # signed with cosign, keylessly, and the SBOMs are attached to the release.
+# The wheels and the image are built in the reusable workflows wheels.yml
+# and image.yml, which sign their provenance (SLSA Build Level 3).
 # Run by hand (workflow_dispatch), it builds everything and the crate SBOM,
 # and publishes, attests and signs nothing.
 name: Release
@@ -52,118 +54,33 @@ jobs:
           name: sbom-crates
           path: bodnuti-*.spdx.json
 
+  # The wheels and the image are built, attested and signed in reusable
+  # workflows, so their provenance names those, not this one: SLSA Build
+  # Level 3.
   wheels:
-    name: wheel (${{ matrix.target }})
     needs: version
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
-      id-token: write # Sigstore signs the provenance
+      id-token: write
       attestations: write
-    strategy:
-      matrix:
-        include:
-          - target: x86_64
-            manylinux: auto
-          # manylinux2014's cross compiler is too old for ring's aarch64
-          # assembly ("ARM assembler must define __ARM_ARCH").
-          - target: aarch64
-            manylinux: "2_28"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: PyO3/maturin-action@v1
-        with:
-          command: build
-          target: ${{ matrix.target }}
-          args: --release --locked --out dist
-          manylinux: ${{ matrix.manylinux }}
-      - uses: actions/attest-build-provenance@v4
-        if: github.ref_type == 'tag'
-        with:
-          subject-path: dist/*.whl
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheel-${{ matrix.target }}
-          path: dist/*.whl
+    uses: ./.github/workflows/wheels.yml
+    with:
+      attest: ${{ github.ref_type == 'tag' }}
 
   image:
-    name: image (amd64, arm64)
     needs: version
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
-      id-token: write # Sigstore: provenance and the cosign signature
+      id-token: write
       attestations: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        if: github.ref_type == 'tag'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # arm64 builds under QEMU: slow, but the worker is arm64.
-      - uses: docker/build-push-action@v7
-        id: build
-        with:
-          context: .
-          file: Containerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.ref_type == 'tag' }}
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
-            ghcr.io/${{ github.repository }}:latest
-      - uses: actions/attest-build-provenance@v4
-        if: github.ref_type == 'tag'
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-      # No moving v4 tag: pinned to the release.
-      - uses: sigstore/cosign-installer@v4.1.4
-        if: github.ref_type == 'tag'
-      # Keyless: the certificate names this workflow and the tag.
-      - name: sign the image
-        if: github.ref_type == 'tag'
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${{ github.repository }}@$DIGEST"
-      # trivy reads the pushed image with the login above; an SBOM needs no
-      # vulnerability database.
-      - name: image SBOMs
-        if: github.ref_type == 'tag'
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          sh .github/install-scanners.sh
-          for arch in amd64 arm64; do
-            trivy image --quiet --format spdx-json --platform "linux/$arch" \
-              -o "bodnuti-$VERSION-image-$arch.spdx.json" \
-              "ghcr.io/${{ github.repository }}@$DIGEST"
-          done
-      - uses: actions/attest@v4
-        if: github.ref_type == 'tag'
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          sbom-path: bodnuti-${{ needs.version.outputs.version }}-image-amd64.spdx.json
-          push-to-registry: true
-      - uses: actions/attest@v4
-        if: github.ref_type == 'tag'
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          sbom-path: bodnuti-${{ needs.version.outputs.version }}-image-arm64.spdx.json
-          push-to-registry: true
-      - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
-        with:
-          name: sbom-image
-          path: bodnuti-*-image-*.spdx.json
+    uses: ./.github/workflows/image.yml
+    with:
+      tags: |
+        ${{ needs.version.outputs.version }}
+        latest
+      sbom-name: bodnuti-${{ needs.version.outputs.version }}-image
+      publish: ${{ github.ref_type == 'tag' }}
 
   release:
     name: GitHub release

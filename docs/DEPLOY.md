@@ -551,7 +551,7 @@ release"). Pull it, and check its signature, before each update:
 ```sh
 podman pull ghcr.io/moto-timo/bodnuti:main
 cosign verify ghcr.io/moto-timo/bodnuti:main \
-  --certificate-identity https://github.com/moto-timo/bodnuti/.github/workflows/main-image.yml@refs/heads/main \
+  --certificate-identity https://github.com/moto-timo/bodnuti/.github/workflows/image.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
