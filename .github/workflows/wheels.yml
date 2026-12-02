@@ -1,0 +1,51 @@
+# Builds the Linux wheels and, when attest is set, gives each SLSA build
+# provenance. A reusable workflow, called by Release, so the provenance is
+# signed by this workflow, not by its caller: SLSA Build Level 3 for GitHub
+# artifact attestations. gh attestation verify --signer-workflow
+# moto-timo/bodnuti/.github/workflows/wheels.yml checks it.
+name: Wheels
+
+on:
+  workflow_call:
+    inputs:
+      attest:
+        description: give each wheel build provenance
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: wheel (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # Sigstore signs the provenance
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - target: x86_64
+            manylinux: auto
+          # manylinux2014's cross compiler is too old for ring's aarch64
+          # assembly ("ARM assembler must define __ARM_ARCH").
+          - target: aarch64
+            manylinux: "2_28"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          args: --release --locked --out dist
+          manylinux: ${{ matrix.manylinux }}
+      - uses: actions/attest-build-provenance@v4
+        if: inputs.attest
+        with:
+          subject-path: dist/*.whl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
