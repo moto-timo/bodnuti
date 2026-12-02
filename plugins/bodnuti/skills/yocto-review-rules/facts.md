@@ -28,3 +28,9 @@
   not the place to report what that file already lacked.
 - print() does nothing when sys.stdout is None, the usual way to silence
   a module's output; only a direct sys.stdout.write() would fail.
+- bb.utils.filter(var, "a b", d) returns the words of "a b" that var
+  contains: the normal way to turn distro features into PACKAGECONFIG.
+- Several :append (or :prepend) of the same variable and override are
+  all applied, in order; none overwrites another.
+- useradd.bbclass creates the recipe's users and groups in its sysroot
+  before do_install, so install -o/-g and chown to them work there.
