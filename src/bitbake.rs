@@ -98,21 +98,33 @@ pub fn values(
     });
     let core_ref = stable.map_or("HEAD".to_string(), |b| format!("origin/{b}"));
     let own_core = tree.join("meta/classes-global").is_dir();
-    let core = if own_core {
-        None
+    // BitBake as it was when that OE-Core was committed: on master too,
+    // as BitBake changes what a core must hold (layer.conf, 2026-11-30).
+    let (core, core_date) = if own_core {
+        let date = git_out(tree, &["log", "-1", "--format=%cI", &format!("{commit}^")])?;
+        (None, date)
     } else {
         let rev = git_out(oecore, &["rev-list", "-1", &before, &core_ref])?;
-        Some(export(oecore, rev.trim(), &tmp.path().join("oecore"))?)
+        let date = git_out(oecore, &["log", "-1", "--format=%cI", rev.trim()])?;
+        (
+            Some(export(oecore, rev.trim(), &tmp.path().join("oecore"))?),
+            date,
+        )
     };
+    let core_before = format!("--before={}", core_date.trim());
     // OE-Core's own patches are parsed in their own tree.
     let oecore = match &core {
         Some(dir) => dir.as_path(),
         None if own_core => tree,
         None => oecore,
     };
-    let bb = match stable.and_then(|_| bitbake_branch(bitbake, oecore)) {
+    let branch = match stable {
+        Some(_) => bitbake_branch(bitbake, oecore),
+        None => Some("HEAD".to_string()),
+    };
+    let bb = match branch {
         Some(branch) => {
-            let rev = git_out(bitbake, &["rev-list", "-1", &before, &branch])?;
+            let rev = git_out(bitbake, &["rev-list", "-1", &core_before, &branch])?;
             Some(export(bitbake, rev.trim(), &tmp.path().join("bitbake"))?)
         }
         None => None,
