@@ -19,7 +19,7 @@ fn first_checks() -> u32 {
 /// The version of the checks a report was made with. Raise it when a
 /// check is added or changes what it reports: the watcher checks open
 /// series made with an older one again (designs/PHASE4.md §2).
-pub const CHECKS: u32 = 20;
+pub const CHECKS: u32 = 21;
 
 #[derive(Serialize, Deserialize)]
 pub struct Report {
