@@ -179,10 +179,10 @@ const CATEGORIES: [&str; 11] = [
 /// v2.2 the docs and the false-positive guide, v2.3 the review rules, and
 /// v2.4 moves the rules to the check pass, and v4 leaves to the checks
 /// what a fixed rule could find (`PHASE4.md` §0), and v5 names the five
-/// kinds of defect that only a review finds (§0.1), and v6 adds facts
-/// from live false findings. Raise it when the rules change, so reviews
-/// with findings are redone on the next check.
-pub const PROMPT: &str = "v6";
+/// kinds of defect that only a review finds (§0.1), and v6 and v7 add
+/// facts from live false findings. Raise it when the rules change, so
+/// reviews with findings are redone on the next check.
+pub const PROMPT: &str = "v7";
 
 /// The five classes are the plugin skill's `classes.md`, so Claude and
 /// bodnuti look for the same (designs/PHASE4.md §0.1).
