@@ -93,6 +93,10 @@ struct PollArgs {
     /// not checked again.
     #[arg(long, conflicts_with = "dry_run")]
     backfill_hours: Option<u64>,
+    /// Check these series (by root Message-ID) again in this run, before
+    /// any other, whatever checks they were made with.
+    #[arg(long, conflicts_with = "dry_run")]
+    recheck: Vec<String>,
     /// With --dry-run: lore inbox names, e.g. openembedded-core.
     lists: Vec<String>,
 }
@@ -121,7 +125,7 @@ fn poll(args: PollArgs) -> Result<()> {
             let new = state.ingest(&entries, now, config.settle_minutes * 60);
             state.route(list, &config.repos);
             state.save(&config.state, &list.name)?;
-            check_ready(&config, list, &mut state)?;
+            check_ready(&config, list, &mut state, &args.recheck)?;
             let count = |status| state.series.values().filter(|r| r.status == status).count();
             println!(
                 "{}: {} messages, {new} new series; {} waiting, {} checked, {} duplicate, {} unrouted, {} no patches, {} failed",
@@ -279,6 +283,7 @@ fn check_ready(
     config: &watch::Config,
     list: &watch::ListConfig,
     state: &mut watch::ListState,
+    recheck: &[String],
 ) -> Result<()> {
     let runner = runner::Runner { config };
     // Series another model reviewed are checked and reviewed again, such as
@@ -325,6 +330,18 @@ fn check_ready(
     let errored = older.iter().filter(|(clean, ..)| !clean).count();
     for (_, _, root) in older.into_iter().take(errored.max(RECHECKS_PER_RUN)) {
         if let Some(r) = state.series.get_mut(&root) {
+            r.status = watch::Status::Complete;
+            r.attempts = 0;
+        }
+    }
+    // Asked for by hand: checked again whatever their checks.
+    for root in recheck {
+        if let Some(r) = state.series.get_mut(root)
+            && matches!(
+                r.status,
+                watch::Status::Checked | watch::Status::Applied | watch::Status::Failed
+            )
+        {
             r.status = watch::Status::Complete;
             r.attempts = 0;
         }
