@@ -1,0 +1,1 @@
+**check:** ruff no longer reports `bb` as an undefined name in layer Python, which BitBake makes a builtin; and a patch mailed as quoted-printable, whose long `diff --git` lines the list wraps, has its added, deleted and renamed files read correctly, so deleting a recipe no longer reports its LIC_FILES_CHKSUM as changed without a License-Update.

@@ -251,7 +251,8 @@ impl Patch {
     /// Paths whose extended header (between `diff --git` and the first hunk)
     /// has a line starting with `mode`.
     fn files_with_mode(&self, mode: &str) -> Vec<String> {
-        let text = String::from_utf8_lossy(&self.raw);
+        // Decoded: quoted-printable wraps a long diff --git line.
+        let text = String::from_utf8_lossy(&self.decoded()).into_owned();
         let mut out = Vec::new();
         let mut current: Option<String> = None;
         for line in text.lines() {
@@ -273,7 +274,7 @@ impl Patch {
     // ponytail: paths containing " b/" or quoted paths are misread; OE
     // metadata paths do not use them.
     pub fn changes(&self) -> Vec<(String, String)> {
-        String::from_utf8_lossy(&self.raw)
+        String::from_utf8_lossy(&self.decoded())
             .lines()
             .filter_map(|l| l.strip_prefix("diff --git a/"))
             .filter_map(|l| {
@@ -1141,6 +1142,17 @@ mod tests {
                    diff --git a/files/fix.patch b/files/fix.patch\nnew file mode 100644\n";
         let patch = parse_message(raw.as_bytes().to_vec()).unwrap();
         assert_eq!(patch.added_files(), vec!["files/fix.patch"]);
+        // Quoted-printable wraps a long diff --git line (zip removal).
+        let raw = "From x Mon Sep 17 00:00:00 2001\nSubject: [PATCH] foo\n\
+                   Content-Transfer-Encoding: quoted-printable\n\n---\n\
+                   diff --git a/meta/recipes-extended/zip/zip_3.0.bb b/meta/recipes-extended=\n\
+                   /zip/zip_3.0.bb\ndeleted file mode 100644\n";
+        let patch = parse_message(raw.as_bytes().to_vec()).unwrap();
+        assert_eq!(
+            patch.deleted_files(),
+            vec!["meta/recipes-extended/zip/zip_3.0.bb"]
+        );
+        assert_eq!(patch.files(), vec!["meta/recipes-extended/zip/zip_3.0.bb"]);
     }
 
     #[test]
