@@ -1291,7 +1291,7 @@ fn model_review_html(report: &Report, review: &Review) -> String {
                     format!("{:?}", m.finding.severity).to_lowercase(),
                     m.confidence,
                     if m.votes.is_some() {
-                        ", confirmed by a second model pass"
+                        ", checked twice by the same model"
                     } else {
                         ""
                     }
@@ -1373,7 +1373,7 @@ fn review_stats(review: &Review) -> String {
         .filter(|d| d.starts_with("refuted by the check pass"))
         .count();
     if refuted > 0 {
-        parts.push(format!("{refuted} refuted by a second model pass"));
+        parts.push(format!("{refuted} refuted when the model checked again"));
     }
     if !review.prompt.is_empty() {
         parts.push(format!("prompt {}", review.prompt));
@@ -1648,10 +1648,10 @@ mod tests {
         assert_eq!(
             review_stats(&timed),
             "Took 12 min 34 s; 20000 tokens read, 6000 written; \
-             1 refuted by a second model pass; prompt v2; no BitBake values: x"
+             1 refuted when the model checked again; prompt v2; no BitBake values: x"
         );
         assert!(html.contains("warning, high confidence"), "{html}");
-        assert!(!html.contains("second model pass"), "{html}");
+        assert!(!html.contains("checked twice"), "{html}");
         assert!(
             html.contains(
                 "<span class=\"tool\">model</span> <code class=\"check\">dependency</code>"
@@ -1662,7 +1662,7 @@ mod tests {
         confirmed.findings[0].votes = Some([1, 1]);
         let html = model_review_html(&r, &confirmed);
         assert!(
-            html.contains("high confidence, confirmed by a second model pass"),
+            html.contains("high confidence, checked twice by the same model"),
             "{html}"
         );
         assert!(
