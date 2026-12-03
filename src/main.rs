@@ -299,21 +299,34 @@ fn check_ready(
     // A series checked with older checks is checked again, so a new check
     // reaches every report: an open one, and a landed one bodnuti checked
     // before it landed, against the tree before it (checks only). A few a
-    // run, so a new check does not hold the pages back for hours.
-    let mut again = 0;
-    for r in state.series.values_mut() {
-        let older = match r.status {
+    // run, so a new check does not hold the pages back for hours, newest
+    // first; but every series whose checks did not all run, as its page
+    // shows no result.
+    let mut older: Vec<(bool, std::cmp::Reverse<String>, String)> = state
+        .series
+        .values()
+        .filter(|r| match r.status {
             watch::Status::Checked | watch::Status::Applied => {
                 runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
             }
             // A failure may be one a newer bodnuti fixed.
             watch::Status::Failed => r.failed_checks < report::CHECKS,
             _ => false,
-        };
-        if again < RECHECKS_PER_RUN && older {
+        })
+        .map(|r| {
+            (
+                !runner.had_tool_errors(&list.name, &r.tracked.root),
+                std::cmp::Reverse(r.tracked.last_seen.clone()),
+                r.tracked.root.clone(),
+            )
+        })
+        .collect();
+    older.sort();
+    let errored = older.iter().filter(|(clean, ..)| !clean).count();
+    for (_, _, root) in older.into_iter().take(errored.max(RECHECKS_PER_RUN)) {
+        if let Some(r) = state.series.get_mut(&root) {
             r.status = watch::Status::Complete;
             r.attempts = 0;
-            again += 1;
         }
     }
     let mut ready: Vec<(String, String)> = state

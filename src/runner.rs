@@ -96,6 +96,20 @@ impl Runner<'_> {
 
     /// The CHECKS a series' report was made with; current when there is
     /// no report to tell, so a missing file never triggers a check.
+    /// Whether the series' report holds tool errors: a check that did not
+    /// run, which a newer bodnuti may fix, so it is checked again first.
+    pub fn had_tool_errors(&self, list: &str, root: &str) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Errors {
+            #[serde(default)]
+            tool_errors: Vec<serde::de::IgnoredAny>,
+        }
+        std::fs::read(self.series_dir(list, root).join("report.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Errors>(&b).ok())
+            .is_some_and(|r| !r.tool_errors.is_empty())
+    }
+
     pub fn checks_of(&self, list: &str, root: &str) -> u32 {
         #[derive(serde::Deserialize)]
         struct Version {
@@ -1053,6 +1067,12 @@ cp "$BODNUTI_TEST_MBOX" "$out/$name"
             &format!(r#"{{"checks": {}}}"#, crate::report::CHECKS),
         );
         assert_eq!(runner.checks_of("l", "new@x"), crate::report::CHECKS);
+        assert!(!runner.had_tool_errors("l", "new@x"));
+        write(
+            "err@x",
+            r#"{"tool_errors": [{"tool": "bodnuti", "message": "x"}]}"#,
+        );
+        assert!(runner.had_tool_errors("l", "err@x"));
     }
 
     #[test]
