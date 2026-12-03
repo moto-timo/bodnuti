@@ -63,6 +63,9 @@ pub struct Config {
     /// (designs/PHASE2.md §5.7); none without it.
     #[serde(default)]
     pub autobuilder: Option<crate::autobuilder::AutobuilderConfig>,
+    /// Model review (designs/PHASE3.md §7); off without it.
+    #[serde(default)]
+    pub review: Option<crate::review::ReviewConfig>,
 }
 
 /// A `[repos]` entry: its upstream URL, a layer, or a table with the URL and
@@ -222,6 +225,10 @@ fn default_runner() -> Vec<String> {
 }
 
 /// Attempts at fetching and checking a series before it is marked failed.
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 pub const MAX_ATTEMPTS: u32 = 3;
 
 fn default_settle() -> u64 {
@@ -388,6 +395,10 @@ pub struct SeriesRecord {
     pub reason: Option<String>,
     #[serde(default)]
     pub attempts: u32,
+    /// For a failed series, the `report::CHECKS` it failed under: a newer
+    /// bodnuti tries it again once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failed_checks: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<CheckResult>,
     /// The branch the series was checked against, e.g. `master` or
@@ -506,6 +517,7 @@ impl ListState {
                             repo: None,
                             reason: None,
                             attempts: 0,
+                            failed_checks: 0,
                             result: None,
                             branch: None,
                             applied: BTreeMap::new(),

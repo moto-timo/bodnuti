@@ -81,6 +81,8 @@ def main(argv=None):
     ap.add_argument("--base", help="commit to apply the series to (bodnuti --base)")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
+    ap.add_argument("--facts", action="store_true",
+                    help="also print the facts model review reads (upstream commit, build diff), on stderr")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     args = ap.parse_args(argv)
 
@@ -125,6 +127,8 @@ def main(argv=None):
             opts += ["--staging", s]
         if args.json:
             opts.append("--json")
+        if args.facts:
+            opts.append("--facts")
 
         cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull)
         print(f"bodnuti: {engine} {IMAGE}:{args.tag} ({platform.machine()})", file=sys.stderr)

@@ -8,6 +8,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY assets ./assets
 COPY src ./src
 COPY tests ./tests
+# The review rules and classes are built in (src/review.rs).
+COPY plugins/bodnuti/skills/yocto-review-rules ./plugins/bodnuti/skills/yocto-review-rules
 RUN cargo build --release --locked
 
 # shellcheck ships as a static binary in its own image.
@@ -25,8 +27,12 @@ FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git python3 python3-venv ca-certificates \
-      cppcheck \
+      cppcheck locales \
+ && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && rm -rf /var/lib/apt/lists/*
+# BitBake's server refuses to start without this locale (designs/PHASE4.md
+# §10); the check parses a patch's recipes with it.
+ENV LANG=en_US.UTF-8
 
 # Python tools in one venv. The pins live in requirements.txt, where
 # vulnerability scanners and Dependabot can read them.
@@ -49,7 +55,10 @@ COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=build /src/target/release/bodnuti /usr/local/bin/bodnuti
 
+# The check runs with no network, no secret and read-only mounts, so
+# BitBake may parse a patch's recipes here (designs/PHASE4.md §10).
 ENV PATH=/opt/venv/bin:$PATH \
+    BODNUTI_SANDBOXED=1 \
     BODNUTI_SHELLCHECK=shellcheck \
     BODNUTI_PYTHON=/opt/venv/bin/python \
     BODNUTI_OELINT=/opt/venv/bin/oelint-adv \

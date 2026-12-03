@@ -1,0 +1,1 @@
+**watch:** When the checks change, every series with an older report is checked again: an open one as before, a landed one against the branch before its first patch landed, with the checks only and no model review, and a failed one once more. A series checked again replaces its patches in the review queue instead of queuing them twice.

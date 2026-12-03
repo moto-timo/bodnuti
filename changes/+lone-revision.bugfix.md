@@ -1,0 +1,1 @@
+**watch:** A single [PATCH v2] sent as a reply to a patch older than the poll window is now a series of its own, instead of joining the old thread and showing all of its patches under the v2's subject.
