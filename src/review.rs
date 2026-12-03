@@ -331,6 +331,9 @@ pub struct Review {
     /// Why findings were dropped in validation, for tuning.
     #[serde(default)]
     pub dropped: Vec<String>,
+    /// The context's notes: what could not be gathered for the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(default)]
     pub prompt_tokens: u64,
     #[serde(default)]
@@ -373,6 +376,7 @@ impl Review {
             findings: Vec::new(),
             explanations: Vec::new(),
             dropped: Vec::new(),
+            notes: Vec::new(),
             prompt_tokens: 0,
             completion_tokens: 0,
             confidence: None,
@@ -1235,6 +1239,7 @@ pub(crate) fn reviewed(
         findings,
         explanations,
         dropped,
+        notes: Vec::new(),
         prompt_tokens: reply.prompt_tokens,
         completion_tokens: reply.completion_tokens,
         confidence,
@@ -1794,6 +1799,7 @@ fn drain(
             }
         };
         result.seconds = started.elapsed().as_secs();
+        result.notes = q.context.notes.clone();
         store.save(&q, &result)?;
         // The tools are done with the applied commit.
         if let Some(repo) = q.repo.as_deref() {

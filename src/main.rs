@@ -913,10 +913,9 @@ fn check(args: CheckArgs) -> Result<Report> {
                                 }
                             }
                             Ok(None) => {}
-                            Err(err) => tool_errors.push(ToolError {
-                                tool: Tool::Bodnuti,
-                                message: format!("BitBake values for patch {}: {err:#}", a.index),
-                            }),
+                            // Context for the model only: a note on its
+                            // review, never a check that did not run.
+                            Err(err) => c.notes.push(format!("no BitBake values: {err:#}")),
                         }
                     }
                     context::add_series(&mut c, &series);

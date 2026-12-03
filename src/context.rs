@@ -36,6 +36,9 @@ pub struct PatchContext {
     pub items: Vec<Item>,
     /// `kind:path` of items left out at the per-patch cap.
     pub dropped: Vec<String>,
+    /// Context that could not be gathered, shown with the model review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Line counts of every file the request names, for validating a
     /// model's file and line (§5.3).
     pub lines: BTreeMap<String, u32>,

@@ -1343,7 +1343,8 @@ fn model_review_html(report: &Report, review: &Review) -> String {
 }
 
 /// What a model review cost and decided, in one line: time, tokens,
-/// confidence, layer 4 and the check pass. Empty for older results.
+/// confidence, layer 4, the check pass and the context's notes. Empty
+/// for older results.
 fn review_stats(review: &Review) -> String {
     let mut parts = Vec::new();
     if review.seconds > 0 {
@@ -1377,6 +1378,7 @@ fn review_stats(review: &Review) -> String {
     if !review.prompt.is_empty() {
         parts.push(format!("prompt {}", review.prompt));
     }
+    parts.extend(review.notes.iter().cloned());
     let mut line = parts.join("; ");
     if let Some(first) = line.get(..1) {
         line = first.to_uppercase() + &line[1..];
@@ -1590,6 +1592,7 @@ mod tests {
             }],
             explanations: vec![],
             dropped: vec![],
+            notes: Vec::new(),
             prompt_tokens: 0,
             completion_tokens: 0,
             confidence: None,
@@ -1641,10 +1644,11 @@ mod tests {
         let mut timed = model_review(review::Outcome::Reviewed);
         (timed.seconds, timed.prompt_tokens, timed.completion_tokens) = (754, 20000, 6000);
         timed.dropped = vec!["refuted by the check pass: x".into()];
+        timed.notes = vec!["no BitBake values: x".into()];
         assert_eq!(
             review_stats(&timed),
             "Took 12 min 34 s; 20000 tokens read, 6000 written; \
-             1 refuted by the check pass; prompt v2"
+             1 refuted by the check pass; prompt v2; no BitBake values: x"
         );
         assert!(html.contains("warning, high confidence"), "{html}");
         assert!(!html.contains("check pass"), "{html}");
