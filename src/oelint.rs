@@ -396,7 +396,8 @@ mod tests {
         write(
             "recipes/s/s_1.0.bb",
             "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nINHIBIT_PACKAGE_STRIP = \"1\"\n\
-             # firmware blobs stay as shipped\nINHIBIT_PACKAGE_DEBUG_SPLIT = \"1\"\n",
+             # firmware blobs stay as shipped\nINHIBIT_PACKAGE_DEBUG_SPLIT = \"1\"\n\
+             SRC_URI = \"gomod://example.com/m;version=v1.0.0 gomod://example.com/m;version=v1.1.0\"\n",
         );
         write(
             "recipes/t/t_1.0.bb",

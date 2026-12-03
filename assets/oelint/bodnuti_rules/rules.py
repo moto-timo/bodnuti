@@ -587,9 +587,12 @@ class DuplicateSrcUri(Rule):
             for u in uris:
                 base = u.split(";")[0]
                 params = [p.split("=")[0] for p in u.split(";")[1:]]
-                if base in seen:
+                # gomod:// names a module's version in a parameter: two
+                # versions of one module are two downloads (go-mods.inc).
+                key = base + "".join(";" + p for p in u.split(";")[1:] if p.startswith("version="))
+                if key in seen:
                     res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", f"names {base} twice"))
-                seen.add(base)
+                seen.add(key)
                 twice = {p for p in params if params.count(p) > 1}
                 if twice:
                     res += self.finding(i.Origin, i.InFileLine, self.Msg.replace("{WHAT}", f"gives {', '.join(sorted(twice))} twice in {base}"))

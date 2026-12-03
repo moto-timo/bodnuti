@@ -96,9 +96,10 @@ impl Checker for Ruff {
                 IGNORE,
             ])
             // BitBake puts bb among Python's builtins (lib/bb/build.py):
-            // OE's Python uses it without an import.
+            // OE's Python uses it without an import. A top-level setting:
+            // ruff refuses lint.builtins on the command line.
             .args(if self.layer {
-                &["--config", "lint.builtins = ['bb']"][..]
+                &["--config", "builtins = ['bb']"][..]
             } else {
                 &[][..]
             })
@@ -200,7 +201,7 @@ mod tests {
             ruff.lint(dir.path(), &["a.py".into()]).unwrap();
             let args = std::fs::read_to_string(&log).unwrap();
             assert!(args.contains(&format!("--select {select} ")), "{args}");
-            assert_eq!(args.contains("lint.builtins = ['bb']"), layer, "{args}");
+            assert_eq!(args.contains("builtins = ['bb']"), layer, "{args}");
         }
     }
 
