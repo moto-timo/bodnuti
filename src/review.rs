@@ -1050,6 +1050,29 @@ pub(crate) fn lines_in<'a>(quote: &str, texts: impl Iterator<Item = &'a str>) ->
     want.iter().all(|w| have.contains(w.as_str()))
 }
 
+/// The evidence as the request has it: each quoted line widened to the
+/// whole line it is part of, so a page never shows a cut line, such as
+/// 19 of an underline's 27 tildes, as if it were the patch's.
+fn full_lines(evidence: &str, ctx: &PatchContext) -> String {
+    let texts =
+        || std::iter::once(ctx.diff.as_str()).chain(ctx.items.iter().map(|i| i.text.as_str()));
+    let mut out = String::new();
+    for line in evidence.lines() {
+        let want = norm(line);
+        let full = (!want.is_empty())
+            .then(|| {
+                texts()
+                    .flat_map(str::lines)
+                    .find(|l| norm(l).contains(&want))
+            })
+            .flatten()
+            .unwrap_or(line);
+        out.push_str(full);
+        out.push('\n');
+    }
+    out
+}
+
 /// Whether every non-empty line of the evidence is in the request.
 fn quoted(evidence: &str, ctx: &PatchContext) -> bool {
     lines_in(
@@ -1200,7 +1223,7 @@ fn validate(
             },
             category: f.category,
             confidence: f.confidence.as_str().into(),
-            evidence: f.evidence.clone(),
+            evidence: full_lines(&f.evidence, ctx),
             votes: None,
         });
     }
@@ -2153,6 +2176,17 @@ mod tests {
             "{:?}",
             r.dropped
         );
+    }
+
+    #[test]
+    fn a_cut_quote_is_shown_as_the_whole_line() {
+        let mut c = ctx();
+        c.diff.push_str("+Known Issues\n+~~~~~~~~~~~~\n");
+        assert_eq!(
+            full_lines("+Known Issues\n+~~~~~\n", &c),
+            "+Known Issues\n+~~~~~~~~~~~~\n"
+        );
+        assert_eq!(full_lines("not there\n", &c), "not there\n");
     }
 
     #[test]
