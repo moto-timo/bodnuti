@@ -602,7 +602,8 @@ so each poll pins the staging branch tips the clones have fetched under
 `[review]` turns on model review (`designs/PHASE3.md`): each check also
 gathers each patch's context, inside the same no-network container, and
 the poll then sends patches to an OpenAI-compatible endpoint, newest
-first, for at most `review_minutes`. Only the poll process talks to the
+first, for at most `review_minutes`; a patch queued longer than
+`max_age_days` (default 3) is skipped. Only the poll process talks to the
 endpoint. Model findings appear in a collapsed "Model review" section of
 the report and never count in its result.
 

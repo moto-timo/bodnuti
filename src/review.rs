@@ -33,6 +33,9 @@ pub struct ReviewConfig {
     pub context_tokens: u32,
     #[serde(default = "default_review_minutes")]
     pub review_minutes: u64,
+    /// Patches queued longer than this are skipped (§2).
+    #[serde(default = "default_max_age_days")]
+    pub max_age_days: u64,
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
     /// sashiko's `projects/yoctoproject/prompts`, for the review guides
@@ -118,6 +121,7 @@ impl ReviewConfig {
             model: String::new(),
             context_tokens: default_context_tokens(),
             review_minutes: default_review_minutes(),
+            max_age_days: default_max_age_days(),
             timeout_seconds: default_timeout(),
             guides: None,
             docs: None,
@@ -147,12 +151,14 @@ fn default_context_tokens() -> u32 {
 fn default_review_minutes() -> u64 {
     30
 }
+fn default_max_age_days() -> u64 {
+    3
+}
+
 fn default_timeout() -> u64 {
     480
 }
 
-/// Patches waiting longer than this are skipped (§2).
-pub const MAX_AGE_SECS: u64 = 3 * 24 * 3600;
 /// A model's message is cut to this many characters (§5.3): room for a
 /// finding's reasoning, which 500 cut mid-sentence.
 const MESSAGE_CAP: usize = 2000;
@@ -1465,7 +1471,7 @@ impl Store {
     /// them costs nothing, then the newest, so a backlog of re-checked old
     /// series never holds back the series just posted. A series' patches
     /// stay in order.
-    fn queued(&self, now: u64) -> Vec<PathBuf> {
+    fn queued(&self, now: u64, max_age: u64) -> Vec<PathBuf> {
         let mut paths: Vec<(bool, std::cmp::Reverse<u64>, PathBuf)> =
             std::fs::read_dir(self.dir.join("queue"))
                 .into_iter()
@@ -1479,11 +1485,7 @@ impl Store {
                         .file_name()
                         .and_then(|n| n.to_str()?.split('-').next()?.parse().ok())
                         .unwrap_or(0);
-                    (
-                        now.saturating_sub(t) <= MAX_AGE_SECS,
-                        std::cmp::Reverse(t),
-                        p,
-                    )
+                    (now.saturating_sub(t) <= max_age, std::cmp::Reverse(t), p)
                 })
                 .collect();
         paths.sort();
@@ -1727,7 +1729,8 @@ fn drain(
     let guides_dir = guides.as_deref();
     let mut reviewed = 0;
     let mut down = 0;
-    let queued = store.queued(now);
+    let max_age = config.max_age_days * 24 * 3600;
+    let queued = store.queued(now, max_age);
     for path in &queued {
         if Instant::now() >= deadline {
             break;
@@ -1747,12 +1750,12 @@ fn drain(
             crate::context::add_docs(&mut q.context, docs);
         }
         let started = Instant::now();
-        let mut result = if now.saturating_sub(q.queued) > MAX_AGE_SECS {
+        let mut result = if now.saturating_sub(q.queued) > max_age {
             Review::without_answer(
                 q.context.index,
                 &client.model,
                 Outcome::Skipped {
-                    reason: "waited more than 3 days for review".into(),
+                    reason: format!("waited more than {} days for review", config.max_age_days),
                 },
             )
         } else {
@@ -2716,7 +2719,7 @@ mod tests {
     fn the_queue_runs_newest_first_skips_stale_and_stops_at_429() {
         let state = tempfile::tempdir().unwrap();
         let store = Store::new(state.path());
-        let now = 10 * MAX_AGE_SECS;
+        let now = 30 * 24 * 3600;
         let queue = |root: &str, queued: u64, id: &str| {
             let mut context = ctx();
             context.index = 1;
@@ -2760,17 +2763,17 @@ mod tests {
         );
         assert!(store.results("oe-core", "new@x").is_empty());
         assert_eq!(
-            store.queued(0).len(),
+            store.queued(0, 3 * 24 * 3600).len(),
             1,
             "the rate-limited patch stays queued"
         );
 
         // A check again of a queued patch replaces its entry.
         queue("new@x", now - 10, "bb");
-        assert_eq!(store.queued(0).len(), 1);
+        assert_eq!(store.queued(0, 3 * 24 * 3600).len(), 1);
         // A resend of a reviewed patch-id is not queued again.
         queue("resend@x", now, "cc");
-        assert_eq!(store.queued(0).len(), 1);
+        assert_eq!(store.queued(0, 3 * 24 * 3600).len(), 1);
         // A switch of model forgets the other model's results, once.
         assert!(store.forget_other("oe-core", "later@x", "another-model"));
         assert!(store.results("oe-core", "later@x").is_empty());
@@ -2788,7 +2791,7 @@ mod tests {
             repo: None,
         };
         store.enqueue(&other, "another-model").unwrap();
-        assert_eq!(store.queued(0).len(), 2);
+        assert_eq!(store.queued(0, 3 * 24 * 3600).len(), 2);
         assert_eq!(
             store.results("oe-core", "resend@x")[&1].outcome,
             Outcome::Reviewed
@@ -2835,7 +2838,7 @@ mod tests {
         store
             .enqueue(&q("b@x", "bb", context.clone()), "m")
             .unwrap();
-        assert!(store.queued(0).is_empty());
+        assert!(store.queued(0, 3 * 24 * 3600).is_empty());
         // Redone: evidence from a fact the new request lacks, or a finding
         // from an older prompt.
         review(
@@ -2848,14 +2851,14 @@ mod tests {
             .enqueue(&q("c@x", "cc", context.clone()), "m")
             .unwrap();
         store.enqueue(&q("d@x", "dd", context), "m").unwrap();
-        assert_eq!(store.queued(0).len(), 2);
+        assert_eq!(store.queued(0, 3 * 24 * 3600).len(), 2);
     }
 
     #[test]
     fn a_dead_endpoint_stops_the_queue_after_two_patches() {
         let state = tempfile::tempdir().unwrap();
         let store = Store::new(state.path());
-        let now = 10 * MAX_AGE_SECS;
+        let now = 30 * 24 * 3600;
         for (root, id) in [("a@x", "aa"), ("b@x", "bb"), ("c@x", "cc")] {
             let mut context = ctx();
             context.index = 1;
@@ -2894,14 +2897,18 @@ mod tests {
             4,
             "the third patch is not asked"
         );
-        assert_eq!(store.queued(0).len(), 3, "all stay queued for the next run");
+        assert_eq!(
+            store.queued(0, 3 * 24 * 3600).len(),
+            3,
+            "all stay queued for the next run"
+        );
     }
 
     #[test]
     fn a_rate_limited_check_pass_leaves_the_patch_queued() {
         let state = tempfile::tempdir().unwrap();
         let store = Store::new(state.path());
-        let now = 10 * MAX_AGE_SECS;
+        let now = 30 * 24 * 3600;
         store
             .enqueue(
                 &Queued {
@@ -2932,7 +2939,11 @@ mod tests {
             far,
         )
         .unwrap();
-        assert_eq!(store.queued(0).len(), 1, "unjudged: stays queued");
+        assert_eq!(
+            store.queued(0, 3 * 24 * 3600).len(),
+            1,
+            "unjudged: stays queued"
+        );
         assert!(store.results("oe-core", "a@x").is_empty());
     }
 
