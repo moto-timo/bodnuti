@@ -36,3 +36,5 @@
   before do_install, so install -o/-g and chown to them work there.
 - bb.utils.better_eval evaluates in BitBake's context, which already holds
   oe and every module in oe's BBIMPORTS; the caller passes only locals.
+- Sphinx reports an RST title underline that is too short when the docs
+  are built; never report its length, as counting by eye goes wrong.
