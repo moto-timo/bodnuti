@@ -17,7 +17,7 @@ FROM docker.io/koalaman/shellcheck:v0.11.0 AS shellcheck
 # database is not in the image: the watcher downloads it daily and mounts it
 # read-only at /trivy. CI pins the same version in
 # .github/install-scanners.sh.
-FROM docker.io/aquasec/trivy:0.76.2 AS trivy
+FROM docker.io/aquasec/trivy:0.77.0 AS trivy
 
 FROM docker.io/library/debian:trixie-slim
 # Upgrade first: the base image is rebuilt only every few weeks, and a
