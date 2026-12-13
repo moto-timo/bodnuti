@@ -11,7 +11,7 @@ COPY tests ./tests
 RUN cargo build --release --locked
 
 # shellcheck ships as a static binary in its own image.
-FROM docker.io/koalaman/shellcheck:v0.11.0 AS shellcheck
+FROM docker.io/koalaman/shellcheck:v0.12.0 AS shellcheck
 
 # So does trivy, which scans Django applications' requirements pins. Its
 # database is not in the image: the watcher downloads it daily and mounts it
