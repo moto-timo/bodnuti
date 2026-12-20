@@ -12,7 +12,7 @@ Sphinx==9.2.0
 sphinx-rtd-theme==3.1.0
 sphinx-copybutton==0.5.2
 sphinxcontrib-svg2pdfconverter==2.1.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 sphinx-lint==1.0.2
 ruff==0.17.6
 djlint==1.54.0
