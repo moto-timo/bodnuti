@@ -79,6 +79,7 @@ def main(argv=None):
     ap.add_argument("--engine", choices=["podman", "docker"], help="default: podman, else docker")
     ap.add_argument("--kind", help="bodnuti --kind: layer (default), django-app, python or c")
     ap.add_argument("--base", help="commit to apply the series to (bodnuti --base)")
+    ap.add_argument("--release", help="Yocto release of the series, e.g. scarthgap (bodnuti --release)")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
@@ -118,7 +119,7 @@ def main(argv=None):
             env["BODNUTI_OECORE"] = "/work/oecore"
 
         opts = ["--repo", "/work/repo"]
-        for name in ("kind", "base"):
+        for name in ("kind", "base", "release"):
             if getattr(args, name):
                 opts += [f"--{name}", getattr(args, name)]
         for s in args.staging or []:

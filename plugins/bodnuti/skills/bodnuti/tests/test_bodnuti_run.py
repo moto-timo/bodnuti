@@ -5,7 +5,10 @@ Run from the plugin directory:
     python3 -m unittest discover -s skills/bodnuti/tests
 """
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -53,6 +56,30 @@ class CommandTests(unittest.TestCase):
         self.assertIn('/w:/work', cmd)
         self.assertNotIn('--userns=keep-id', cmd)
         self.assertIn('--pull=missing', cmd)
+
+
+class MainTests(unittest.TestCase):
+    def run_main(self, *argv):
+        """The container command main() would run."""
+        with mock.patch.object(bodnuti_run, 'run', return_value='true\n'), \
+                mock.patch.object(bodnuti_run, 'standalone_clone'), \
+                mock.patch.object(bodnuti_run, 'pick_engine', return_value='docker'), \
+                mock.patch('subprocess.run') as container, \
+                contextlib.redirect_stderr(io.StringIO()):
+            container.return_value.returncode = 0
+            self.assertEqual(bodnuti_run.main(['--repo', '.', *argv]), 0)
+        return container.call_args.args[0]
+
+    def test_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            patch = Path(tmp, '0001-x.patch')
+            patch.touch()
+            cmd = self.run_main('--mbox', str(patch), '--release', 'scarthgap')
+        self.assertEqual(cmd[cmd.index('--release') + 1], 'scarthgap')
+
+    def test_no_release_by_default(self):
+        cmd = self.run_main('--message-id', 'x@y')
+        self.assertNotIn('--release', cmd)
 
 
 if __name__ == '__main__':

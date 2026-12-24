@@ -33,8 +33,11 @@ bodnuti_run.py --repo <layer> --message-id <Message-ID>
 - `--tag`: `latest` (default) is the newest release; `main` is bodnuti's main
   branch; or a release such as `0.3.0`. All tags have amd64 and arm64 images.
 - `--oecore`: an openembedded-core checkout, for patchtest on other layers.
-- `--kind`, `--base`, `--staging`, `--json` are passed to `bodnuti check`.
-- With `--range`, the base defaults to the start of the range.
+- `--kind`, `--base`, `--release`, `--staging`, `--json` are passed to
+  `bodnuti check`.
+- With `--range`, the base defaults to the start of the range. bodnuti then
+  checks for the latest Yocto release; use `--release` for a series that
+  targets another one, such as `--release scarthgap`.
 
 The script copies the layer to a standalone clone in a temporary directory,
 so your checkout is never changed. Exit status: 0 clean, 1 findings, 2 a
