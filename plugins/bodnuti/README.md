@@ -41,6 +41,9 @@ bodnuti_run.py --repo <layer> --message-id <Message-ID>
 - `--oelint-config`: an oelint-adv configuration file, for a layer with its own
   variables or machines. The `.json` files beside it are copied too, so its
   `constantmods` can name them by relative path.
+- `--no-network`: run the container without network, for example for private
+  layers, because oelint-adv fetches each `HOMEPAGE`. The image is still pulled
+  if needed. Not with `--message-id`.
 
 The script copies the layer to a standalone clone in a temporary directory,
 so your checkout is never changed. Exit status: 0 clean, 1 findings, 2 a

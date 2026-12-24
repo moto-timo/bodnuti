@@ -56,6 +56,13 @@ class CommandTests(unittest.TestCase):
         self.assertIn('/w:/work', cmd)
         self.assertNotIn('--userns=keep-id', cmd)
         self.assertIn('--pull=missing', cmd)
+        self.assertNotIn('--network', cmd)
+
+    def test_no_network(self):
+        for engine in ('podman', 'docker'):
+            cmd = bodnuti_run.container_command(engine, 'img', '/w', [], network=False)
+            self.assertEqual(cmd[cmd.index('--network') + 1], 'none')
+            self.assertLess(cmd.index('--network'), cmd.index('img'))
 
 
 class OelintConfigTests(unittest.TestCase):
@@ -88,17 +95,20 @@ class MainTests(unittest.TestCase):
             cfg.touch()
             patch.touch()
             cmd = self.run_main('--mbox', str(patch), '--release', 'scarthgap',
-                                '--oelint-config', str(cfg))
+                                '--oelint-config', str(cfg), '--no-network')
         self.assertEqual(cmd[cmd.index('--release') + 1], 'scarthgap')
         self.assertIn('OELINT_CONFIG=/work/cfg/.oelint.cfg', cmd)
+        self.assertIn('--network', cmd)
 
     def test_defaults_pass_none_of_them(self):
         cmd = self.run_main('--message-id', 'x@y')
         self.assertNotIn('--release', cmd)
+        self.assertNotIn('--network', cmd)
         self.assertFalse([a for a in cmd if a.startswith('OELINT_CONFIG')])
 
     def test_rejects_bad_options(self):
-        for argv in (['--message-id', 'x@y', '--oelint-config', '/nonexistent/.oelint.cfg'],):
+        for argv in (['--message-id', 'x@y', '--no-network'],
+                     ['--message-id', 'x@y', '--oelint-config', '/nonexistent/.oelint.cfg']):
             with self.subTest(argv), self.assertRaises(SystemExit) as e:
                 self.run_main(*argv)
             self.assertEqual(e.exception.code, 2)

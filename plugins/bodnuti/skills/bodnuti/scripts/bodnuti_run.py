@@ -66,8 +66,10 @@ def copy_oelint_config(src, dst):
         shutil.copy(f, dst)
 
 
-def container_command(engine, image, workdir, args, env=None, pull="missing"):
+def container_command(engine, image, workdir, args, env=None, pull="missing", network=True):
     cmd = [engine, "run", "--rm", f"--pull={pull}"]
+    if not network:
+        cmd += ["--network", "none"]
     if engine == "podman":
         # Rootless podman: keep the user's uid so bodnuti can write the clone
         cmd += ["--userns=keep-id", "-v", f"{workdir}:/work:Z"]
@@ -94,10 +96,14 @@ def main(argv=None):
     ap.add_argument("--release", help="Yocto release of the series, e.g. scarthgap (bodnuti --release)")
     ap.add_argument("--oelint-config",
                     help="oelint-adv configuration file; the .json files beside it are copied too")
+    ap.add_argument("--no-network", action="store_true",
+                    help="run the container without network; not with --message-id")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     args = ap.parse_args(argv)
+    if args.no_network and args.message_id:
+        ap.error("--message-id needs the network to fetch the series from lore")
     if args.oelint_config:
         args.oelint_config = os.path.abspath(args.oelint_config)
         if not os.path.isfile(args.oelint_config):
@@ -148,7 +154,8 @@ def main(argv=None):
         if args.json:
             opts.append("--json")
 
-        cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull)
+        cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull,
+                                network=not args.no_network)
         print(f"bodnuti: {engine} {IMAGE}:{args.tag} ({platform.machine()})", file=sys.stderr)
         # bodnuti exits 0 when clean, 1 with findings, 2 when a checker could not run
         return subprocess.run(cmd).returncode
