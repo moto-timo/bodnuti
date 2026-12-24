@@ -7,6 +7,7 @@ worktrees into, so the user's checkout is never changed.
 """
 
 import argparse
+import glob
 import os
 import platform
 import shutil
@@ -54,6 +55,17 @@ def range_base(rev_range):
     return rev_range.split("..", 1)[0] if ".." in rev_range else rev_range
 
 
+def copy_oelint_config(src, dst):
+    """Copy an oelint-adv configuration and the JSON files beside it into dst.
+
+    Only the JSON files: the directory may hold others that are not for the
+    container. oelint-adv resolves constantmods from the configuration's directory.
+    """
+    os.mkdir(dst)
+    for f in [src] + glob.glob(os.path.join(glob.escape(os.path.dirname(src)), "*.json")):
+        shutil.copy(f, dst)
+
+
 def container_command(engine, image, workdir, args, env=None, pull="missing"):
     cmd = [engine, "run", "--rm", f"--pull={pull}"]
     if engine == "podman":
@@ -80,10 +92,16 @@ def main(argv=None):
     ap.add_argument("--kind", help="bodnuti --kind: layer (default), django-app, python or c")
     ap.add_argument("--base", help="commit to apply the series to (bodnuti --base)")
     ap.add_argument("--release", help="Yocto release of the series, e.g. scarthgap (bodnuti --release)")
+    ap.add_argument("--oelint-config",
+                    help="oelint-adv configuration file; the .json files beside it are copied too")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     args = ap.parse_args(argv)
+    if args.oelint_config:
+        args.oelint_config = os.path.abspath(args.oelint_config)
+        if not os.path.isfile(args.oelint_config):
+            fail(f"{args.oelint_config} is not a file")
 
     repo = os.path.abspath(args.repo)
     if run(["git", "-C", repo, "rev-parse", "--is-inside-work-tree"]).strip() != "true":
@@ -117,6 +135,9 @@ def main(argv=None):
         if args.oecore:
             standalone_clone(os.path.abspath(args.oecore), os.path.join(work, "oecore"))
             env["BODNUTI_OECORE"] = "/work/oecore"
+        if args.oelint_config:
+            copy_oelint_config(args.oelint_config, os.path.join(work, "cfg"))
+            env["OELINT_CONFIG"] = f"/work/cfg/{os.path.basename(args.oelint_config)}"
 
         opts = ["--repo", "/work/repo"]
         for name in ("kind", "base", "release"):

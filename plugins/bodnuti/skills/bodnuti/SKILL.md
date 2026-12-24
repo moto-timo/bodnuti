@@ -26,7 +26,8 @@ so it needs no permission prompt; see `--help`. The script:
 
 For a layer other than openembedded-core, add `--oecore <oe-core checkout>`
 for patchtest. When the series targets a release other than master, add
-`--release <codename>`, such as `--release scarthgap`.
+`--release <codename>`, such as `--release scarthgap`. If the layer has an
+oelint-adv configuration, add `--oelint-config <file>`.
 
 Exit status: 0 clean, 1 findings, 2 a checker could not run or bad input.
 Report the findings to the user with their file and line. Style notes are not

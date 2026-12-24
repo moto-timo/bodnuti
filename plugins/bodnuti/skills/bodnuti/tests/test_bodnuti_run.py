@@ -58,6 +58,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn('--pull=missing', cmd)
 
 
+class OelintConfigTests(unittest.TestCase):
+    def test_copies_only_the_config_and_json_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'layer [1]')
+            src.mkdir()
+            for name in ('.oelint.cfg', 'constants.json', 'notes.md'):
+                (src / name).write_text(name)
+            dst = Path(tmp, 'cfg')
+            bodnuti_run.copy_oelint_config(str(src / '.oelint.cfg'), str(dst))
+            self.assertEqual(sorted(f.name for f in dst.iterdir()), ['.oelint.cfg', 'constants.json'])
+
+
 class MainTests(unittest.TestCase):
     def run_main(self, *argv):
         """The container command main() would run."""
@@ -70,16 +82,26 @@ class MainTests(unittest.TestCase):
             self.assertEqual(bodnuti_run.main(['--repo', '.', *argv]), 0)
         return container.call_args.args[0]
 
-    def test_release(self):
+    def test_release_and_oelint_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            patch = Path(tmp, '0001-x.patch')
+            cfg, patch = Path(tmp, '.oelint.cfg'), Path(tmp, '0001-x.patch')
+            cfg.touch()
             patch.touch()
-            cmd = self.run_main('--mbox', str(patch), '--release', 'scarthgap')
+            cmd = self.run_main('--mbox', str(patch), '--release', 'scarthgap',
+                                '--oelint-config', str(cfg))
         self.assertEqual(cmd[cmd.index('--release') + 1], 'scarthgap')
+        self.assertIn('OELINT_CONFIG=/work/cfg/.oelint.cfg', cmd)
 
-    def test_no_release_by_default(self):
+    def test_defaults_pass_none_of_them(self):
         cmd = self.run_main('--message-id', 'x@y')
         self.assertNotIn('--release', cmd)
+        self.assertFalse([a for a in cmd if a.startswith('OELINT_CONFIG')])
+
+    def test_rejects_bad_options(self):
+        for argv in (['--message-id', 'x@y', '--oelint-config', '/nonexistent/.oelint.cfg'],):
+            with self.subTest(argv), self.assertRaises(SystemExit) as e:
+                self.run_main(*argv)
+            self.assertEqual(e.exception.code, 2)
 
 
 if __name__ == '__main__':
