@@ -2,6 +2,22 @@
 
 <!-- towncrier release notes start -->
 
+## bodnuti 0.7.0 (2026-12-25)
+
+### Features
+
+- **plugin:** `bodnuti_run.py --no-network` runs the container without network, so
+  that oelint-adv does not fetch the `HOMEPAGE` of a private layer's recipes.
+- **plugin:** `bodnuti_run.py --oelint-config` runs oelint-adv with a layer's own
+  configuration and the `.json` constants files beside it.
+- **plugin:** `bodnuti_run.py --release` sets the Yocto release to check for, for a
+  layer branch not named after its release.
+
+### Other changes
+
+- **release:** the arm64 image and the aarch64 wheel are built natively on arm64 runners instead of under emulation, each wheel is run before it is published, and each platform's image now carries its own build provenance besides the index's.
+
+
 ## bodnuti 0.6.2 (2026-12-25)
 
 ### Security
