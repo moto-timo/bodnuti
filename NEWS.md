@@ -2,6 +2,18 @@
 
 <!-- towncrier release notes start -->
 
+## bodnuti 0.6.2 (2026-12-25)
+
+### Security
+
+- **image:** docutils is updated to 0.23.2, past CVE-2026-144963, an information disclosure in its LaTeX writer, with sphinx-rtd-theme 3.1.1, which allows it.
+- **image:** trivy is updated to 0.77.0 and built from source with Go 1.27.5 and golang.org/x/net 0.64.0, as its release binary carries CVE-2026-97044 and other HTTP and TLS advisories.
+
+### Other changes
+
+- **check:** shellcheck is updated to 0.12.0, in the image and as the default `--shellcheck` command.
+
+
 ## bodnuti 0.6.1 (2026-12-01)
 
 ### Security
