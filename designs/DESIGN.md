@@ -384,7 +384,7 @@ dependencies. Repos and build directories live on a mounted cache volume. On
 macOS, the documented path is `podman run … bodnuti check <msgid>`. Native
 Linux can run the binary directly.
 
-### 3.7a Building natively for arm64: image, wheels and CI (proposed)
+### 3.7a Building natively for arm64: image, wheels and CI (implemented)
 
 `image.yml` builds the published image for amd64 and arm64 in one job on
 an `ubuntu-24.04` runner, with arm64 under QEMU. Since 0.6.2 the image
@@ -486,12 +486,13 @@ amd64. What differs by architecture is whether the binary and the
 checkers build and start, which the arm64 image job covers.
 
 **Changes.** `image.yml`, `wheels.yml` and the image job of `ci.yml` as
-above; the QEMU comments in `image.yml` and `main-image.yml` go, and
-`main-image.yml`'s `cancel-in-progress`, kept because the build was slow,
-stays, as a newer push still makes an older image obsolete. STATUS.md and
-DEPLOY.md describe how the image and the wheels are built. To roll back,
-revert the commit: the image and wheels a user verifies have the same
-shape either way.
+above, and `.github/install-scanners.sh` fetches the arm64 trivy and
+gitleaks on an arm64 runner; the QEMU comments in `image.yml` and
+`main-image.yml` go, and `main-image.yml`'s `cancel-in-progress`, kept
+because the build was slow, stays, as a newer push still makes an older
+image obsolete. STATUS.md describes how the image and the
+wheels are built. To roll back, revert the commit: the image and wheels a
+user verifies have the same shape either way.
 
 ### 3.8 Untrusted input
 

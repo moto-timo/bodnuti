@@ -5,6 +5,10 @@
 # not by its caller, which is what SLSA Build Level 3 asks of GitHub
 # artifact attestations. gh attestation verify --signer-workflow
 # moto-timo/bodnuti/.github/workflows/image.yml checks it.
+#
+# Each platform builds natively on its own runner and is pushed by digest;
+# merge then joins the two into the tagged index (designs/DESIGN.md
+# section 3.7a).
 name: Image
 
 on:
@@ -27,17 +31,26 @@ permissions:
   contents: read
 
 jobs:
-  image:
-    name: image (amd64, arm64)
-    runs-on: ubuntu-24.04
+  build:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    # A job can queue for an arm64 runner; a stuck build fails the run
+    # instead of holding it.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-      id-token: write # Sigstore: provenance, SBOMs and the cosign signature
+      id-token: write # Sigstore: the platform's provenance
       attestations: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         if: inputs.publish
@@ -45,46 +58,91 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: tags
-        env:
-          TAGS: ${{ inputs.tags }}
-          REPO: ghcr.io/${{ github.repository }}
-        run: |
-          {
-            echo "list<<EOF"
-            printf '%s\n' "$TAGS" | sed '/^$/d' | sed "s|^|$REPO:|"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-      # arm64 builds under QEMU: slow, but the worker is arm64.
+      # Pushed by digest only: no tag moves until merge has both platforms.
       - uses: docker/build-push-action@v7
         id: build
         with:
           context: .
           file: Containerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ inputs.publish }}
-          tags: ${{ steps.tags.outputs.list }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=${{ inputs.publish }}
       - uses: actions/attest-build-provenance@v4
         if: inputs.publish
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-      # No moving v4 tag: pinned to the release.
-      - uses: sigstore/cosign-installer@v4.1.4
-        if: inputs.publish
-      # Keyless: the certificate names this workflow and the caller's ref.
-      - name: sign the image
+      - name: digest
         if: inputs.publish
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+        run: printf '%s\n' "$DIGEST" > "digest-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        if: inputs.publish
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: image (amd64, arm64)
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Sigstore: provenance, SBOMs and the cosign signature
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The index of both platforms, under every tag; its digest is what a
+      # tag resolves to and what is attested and signed below.
+      - name: index
+        id: index
+        env:
+          TAGS: ${{ inputs.tags }}
+          REPO: ghcr.io/${{ github.repository }}
+        run: |
+          set --
+          for tag in $(printf '%s\n' "$TAGS" | sed '/^$/d'); do
+            set -- "$@" -t "$REPO:$tag"
+          done
+          for arch in amd64 arm64; do
+            set -- "$@" "$REPO@$(cat "digests/digest-$arch")"
+          done
+          docker buildx imagetools create --metadata-file index.json "$@"
+          echo "digest=$(jq -r '."containerimage.descriptor".digest' index.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+      # No moving v4 tag: pinned to the release.
+      - uses: sigstore/cosign-installer@v4.1.4
+      # Keyless: the certificate names this workflow and the caller's ref.
+      - name: sign the image
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
         run: cosign sign --yes "ghcr.io/${{ github.repository }}@$DIGEST"
       # trivy reads the pushed image with the login above; an SBOM needs no
       # vulnerability database.
       - name: image SBOMs
-        if: inputs.publish
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.index.outputs.digest }}
           NAME: ${{ inputs.sbom-name }}
         run: |
           sh .github/install-scanners.sh
@@ -94,21 +152,18 @@ jobs:
               "ghcr.io/${{ github.repository }}@$DIGEST"
           done
       - uses: actions/attest@v4
-        if: inputs.publish
         with:
           subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           sbom-path: ${{ inputs.sbom-name }}-amd64.spdx.json
           push-to-registry: true
       - uses: actions/attest@v4
-        if: inputs.publish
         with:
           subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           sbom-path: ${{ inputs.sbom-name }}-arm64.spdx.json
           push-to-registry: true
       - uses: actions/upload-artifact@v7
-        if: inputs.publish
         with:
           name: sbom-image
           path: ${{ inputs.sbom-name }}-*.spdx.json
