@@ -7,6 +7,7 @@ worktrees into, so the user's checkout is never changed.
 """
 
 import argparse
+import glob
 import os
 import platform
 import shutil
@@ -54,8 +55,21 @@ def range_base(rev_range):
     return rev_range.split("..", 1)[0] if ".." in rev_range else rev_range
 
 
-def container_command(engine, image, workdir, args, env=None, pull="missing"):
+def copy_oelint_config(src, dst):
+    """Copy an oelint-adv configuration and the JSON files beside it into dst.
+
+    Only the JSON files: the directory may hold others that are not for the
+    container. oelint-adv resolves constantmods from the configuration's directory.
+    """
+    os.mkdir(dst)
+    for f in [src] + glob.glob(os.path.join(glob.escape(os.path.dirname(src)), "*.json")):
+        shutil.copy(f, dst)
+
+
+def container_command(engine, image, workdir, args, env=None, pull="missing", network=True):
     cmd = [engine, "run", "--rm", f"--pull={pull}"]
+    if not network:
+        cmd += ["--network", "none"]
     if engine == "podman":
         # Rootless podman: keep the user's uid so bodnuti can write the clone
         cmd += ["--userns=keep-id", "-v", f"{workdir}:/work:Z"]
@@ -79,10 +93,21 @@ def main(argv=None):
     ap.add_argument("--engine", choices=["podman", "docker"], help="default: podman, else docker")
     ap.add_argument("--kind", help="bodnuti --kind: layer (default), django-app, python or c")
     ap.add_argument("--base", help="commit to apply the series to (bodnuti --base)")
+    ap.add_argument("--release", help="Yocto release of the series, e.g. scarthgap (bodnuti --release)")
+    ap.add_argument("--oelint-config",
+                    help="oelint-adv configuration file; the .json files beside it are copied too")
+    ap.add_argument("--no-network", action="store_true",
+                    help="run the container without network; not with --message-id")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     args = ap.parse_args(argv)
+    if args.no_network and args.message_id:
+        ap.error("--message-id needs the network to fetch the series from lore")
+    if args.oelint_config:
+        args.oelint_config = os.path.abspath(args.oelint_config)
+        if not os.path.isfile(args.oelint_config):
+            fail(f"{args.oelint_config} is not a file")
 
     repo = os.path.abspath(args.repo)
     if run(["git", "-C", repo, "rev-parse", "--is-inside-work-tree"]).strip() != "true":
@@ -116,9 +141,12 @@ def main(argv=None):
         if args.oecore:
             standalone_clone(os.path.abspath(args.oecore), os.path.join(work, "oecore"))
             env["BODNUTI_OECORE"] = "/work/oecore"
+        if args.oelint_config:
+            copy_oelint_config(args.oelint_config, os.path.join(work, "cfg"))
+            env["OELINT_CONFIG"] = f"/work/cfg/{os.path.basename(args.oelint_config)}"
 
         opts = ["--repo", "/work/repo"]
-        for name in ("kind", "base"):
+        for name in ("kind", "base", "release"):
             if getattr(args, name):
                 opts += [f"--{name}", getattr(args, name)]
         for s in args.staging or []:
@@ -126,7 +154,8 @@ def main(argv=None):
         if args.json:
             opts.append("--json")
 
-        cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull)
+        cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull,
+                                network=not args.no_network)
         print(f"bodnuti: {engine} {IMAGE}:{args.tag} ({platform.machine()})", file=sys.stderr)
         # bodnuti exits 0 when clean, 1 with findings, 2 when a checker could not run
         return subprocess.run(cmd).returncode
