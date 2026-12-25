@@ -17,7 +17,23 @@ FROM docker.io/koalaman/shellcheck:v0.12.0 AS shellcheck
 # database is not in the image: the watcher downloads it daily and mounts it
 # read-only at /trivy. CI pins the same version in
 # .github/install-scanners.sh.
-FROM docker.io/aquasec/trivy:0.76.2 AS trivy
+#
+# The 0.77.0 release binary carries golang.org/x/net 0.62.0 and Go 1.27.0,
+# with CVE-2026-97044 and others, so build that release's source with Go
+# 1.27.5 and x/net 0.64.0 instead. Go back to docker.io/aquasec/trivy once
+# a release has the fixes (0.78.0). Without a VCS stamp the binary reports
+# no pseudo-version that scanners would take for an old trivy.
+FROM docker.io/library/golang:1.27.5-trixie AS trivy
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_COMMIT=4443afacf0ed5869ea54462418ba06d9aaecdc0d
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS="-trimpath -buildvcs=false"
+WORKDIR /src
+RUN git init -q . \
+ && git fetch -q --depth 1 https://github.com/aquasecurity/trivy "$TRIVY_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && go get golang.org/x/net@v0.64.0 \
+ && go build -ldflags "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=$TRIVY_VERSION" \
+      -o /usr/local/bin/trivy ./cmd/trivy
 
 FROM docker.io/library/debian:trixie-slim
 # Upgrade first: the base image is rebuilt only every few weeks, and a
