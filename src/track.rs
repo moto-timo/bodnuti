@@ -147,6 +147,15 @@ impl Tracker {
                     }));
                     true
                 });
+            // The same, answering a patch older than the poll window: a
+            // single later revision cannot belong to its parent's series.
+            let reroll = reroll
+                || (!cover
+                    && version > 1
+                    && total == 1
+                    && e.in_reply_to
+                        .as_ref()
+                        .is_some_and(|p| !self.root_of.contains_key(p)));
             if reroll {
                 (index, total) = (1, 1);
             }
@@ -306,6 +315,12 @@ mod tests {
         let revises = |id: &str| t.series[id].revises.clone().map(|r| (r.series, r.message));
         assert_eq!(revises("v2@x"), Some(("0@x".into(), "2@x".into())));
         assert_eq!(revises("0@x"), None);
+        // A revision answering a patch the tracker never saw.
+        t.ingest(&[entry("v2b@x", "[PATCH v2] c: upgrade", Some("old@x"), "35")]);
+        assert_eq!(t.series["v2b@x"].subject, "[PATCH v2] c: upgrade");
+        assert!(t.series["v2b@x"].complete());
+        assert!(!t.series.contains_key("old@x"));
+        t.series.remove("v2b@x");
         // A reply of the same revision still belongs to its series.
         t.ingest(&[entry("3@x", "[PATCH 2/2] b: upgrade", Some("1@x"), "40")]);
         assert_eq!(t.series.len(), 2);

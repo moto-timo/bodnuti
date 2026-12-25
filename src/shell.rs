@@ -111,8 +111,10 @@ fn shell_functions(text: &str) -> Option<String> {
             .trim_start()
             .trim_start_matches("fakeroot ")
             .trim_start();
+        // A commented-out example (rm_work.bbclass) is no function.
         let is_function = header.ends_with('{')
             && header.contains("()")
+            && !header.starts_with('#')
             && !header.starts_with("python")
             && !header.starts_with("def ");
         if is_function && python_body(&lines[n + 1..]) {
@@ -140,7 +142,10 @@ fn shell_functions(text: &str) -> Option<String> {
 /// skipped: a shell function may write a Python script through one
 /// (rust-common.bbclass's `create_wrapper_rust`).
 fn python_body(rest: &[&str]) -> bool {
-    const PYTHON: [&str; 9] = [
+    const PYTHON: [&str; 3] = ["bb.", "import ", "os."];
+    // A call on the datastore anywhere in the line, once inline Python
+    // (`${@d.getVar(...)}`, which shell may hold) is taken out.
+    const DATASTORE: [&str; 8] = [
         "d.getVar(",
         "d.setVar(",
         "d.appendVar(",
@@ -148,8 +153,7 @@ fn python_body(rest: &[&str]) -> bool {
         "d.delVar(",
         "d.getVarFlag(",
         "d.setVarFlag(",
-        "bb.",
-        "import ",
+        "d.expand(",
     ];
     let mut heredoc: Option<(String, bool)> = None;
     for line in rest.iter().take_while(|l| !l.starts_with('}')) {
@@ -166,7 +170,8 @@ fn python_body(rest: &[&str]) -> bool {
         }
         heredoc = heredoc_start(line);
         let l = line.trim_start();
-        if PYTHON.iter().any(|p| l.starts_with(p)) {
+        let code = without_inline_python(l);
+        if PYTHON.iter().any(|p| l.starts_with(p)) || DATASTORE.iter().any(|p| code.contains(p)) {
             return true;
         }
     }
@@ -393,6 +398,20 @@ mod tests {
         assert!(lines[..4].iter().all(|l| l.is_empty()), "{out}");
         assert_eq!(lines[5], "bb_function_5() {");
         assert!(lines[6].contains("sed -i"));
+        // hyperfine: no datastore call at the start of a line.
+        let text = "do_compile_ptest_cargo:prepend() {\n    \
+                    os.environ[\"X\"] = d.expand(\"${bindir}/x\")\n}\n";
+        assert!(shell_functions(text).is_none());
+        // Inline Python in a shell line keeps it shell.
+        let text = "do_install() {\n\techo ${@d.getVar('X')}\n}\n";
+        assert!(
+            shell_functions(text)
+                .unwrap()
+                .starts_with("bb_function_0() {")
+        );
+        // A commented-out example is no function (rm_work.bbclass).
+        let text = "# do_install:append () {\n#     echo bar\n# }\nX = \"1\"\n";
+        assert!(shell_functions(text).is_none());
         // A shell function writing a Python script is still shell.
         let text = "create_wrapper() {\n\tcat <<- EOF > \"$1\"\n\timport os, sys\n\tEOF\n}\n";
         let out = shell_functions(text).unwrap();

@@ -329,7 +329,7 @@ fn record_build(
     let carried = crate::ci::carried(&config.state, repo, &stack)?;
     for (series, patches) in &carried {
         let newly_carried = patches.iter().any(|(id, _)| !previous.stack.contains(id));
-        let changed = changed_dirs(&series_mbox(config, series));
+        let changed = changed_recipes(&series_mbox(config, series));
         let mut shown = failures.to_vec();
         for f in &mut shown {
             if f.infra {
@@ -337,7 +337,7 @@ fn record_build(
             }
             if f.recipe
                 .as_deref()
-                .is_some_and(|r| changed.contains(parent(r)))
+                .is_some_and(|r| changes_recipe(&changed, r))
             {
                 f.tied = Some(Tie::Recipe);
                 continue;
@@ -390,25 +390,61 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// The recipe directories the series' patches change: each changed file's
-/// directory, and for a file in a recipe's `files/` or `<recipe>/`
-/// subdirectory (`piglit/piglit/0001-fix.patch`), the recipe's.
-fn changed_dirs(series: &Option<crate::series::Series>) -> BTreeSet<String> {
+/// The recipe a recipe file names: `python3-cython_3.3.0.bb` is
+/// `python3-cython`, `busybox.inc` is `busybox`.
+fn recipe_name(path: &str) -> Option<&str> {
+    let file = path.rsplit('/').next()?;
+    let stem = [".bb", ".bbappend", ".inc"]
+        .iter()
+        .find_map(|ext| file.strip_suffix(ext))?;
+    stem.split('_').next()
+}
+
+/// The recipes the series' patches change, as (directory, name). A
+/// recipe's own file names it; a file in its `<name>/` or `<name>-<ver>/`
+/// subdirectory (`piglit/piglit/0001-fix.patch`) names that subdirectory.
+/// A `files/` directory, an `.inc` or another file beside a recipe may
+/// serve any recipe there, so they name the whole directory, as `*`. Many recipes share a directory
+/// (`recipes-devtools/python`), so the directory alone ties too much.
+fn changed_recipes(series: &Option<crate::series::Series>) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
     let Some(series) = series else { return out };
     for patch in &series.patches {
         for file in patch.files() {
             let dir = parent(&file);
-            out.insert(dir.to_string());
+            if let Some(name) = recipe_name(&file) {
+                let name = if file.ends_with(".inc") { "*" } else { name };
+                out.insert((dir.to_string(), name.to_string()));
+                continue;
+            }
+            // A file beside the recipe, as `run-ptest` or a patch can be.
+            out.insert((dir.to_string(), "*".to_string()));
             let above = parent(dir);
-            let name = dir.rsplit('/').next().unwrap_or("");
-            if name == "files" || above.rsplit('/').next() == Some(name) {
-                out.insert(above.to_string());
+            let sub = dir.rsplit('/').next().unwrap_or("");
+            if sub == "files" {
+                out.insert((above.to_string(), "*".to_string()));
+            } else if !above.is_empty() {
+                out.insert((above.to_string(), sub.to_string()));
             }
         }
     }
-    out.remove("");
     out
+}
+
+/// Whether a failure in `recipe` (its .bb path) is in one the series changes.
+fn changes_recipe(changed: &BTreeSet<(String, String)>, recipe: &str) -> bool {
+    let (dir, Some(name)) = (parent(recipe), recipe_name(recipe)) else {
+        return false;
+    };
+    changed.iter().any(|(d, n)| {
+        d == dir
+            && (n == "*"
+                || n == name
+                // `zip-3.0/`, a subdirectory named for a version.
+                || n.strip_prefix(name)
+                    .and_then(|v| v.strip_prefix('-'))
+                    .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())))
+    })
 }
 
 /// The series' patches, from its mbox in the state directory.
@@ -805,20 +841,43 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_is_its_directory_and_its_patch_directories() {
+    fn a_recipe_is_its_files_and_its_patch_directories() {
         let mail = "From 1 Mon Sep 17 00:00:00 2001\nFrom: A <a@x>\nSubject: [PATCH] piglit: fix\n\n\
             fix\n---\n\
             diff --git a/meta/recipes-graphics/piglit/piglit_git.bb b/meta/recipes-graphics/piglit/piglit_git.bb\n\
             --- a/meta/recipes-graphics/piglit/piglit_git.bb\n+++ b/meta/recipes-graphics/piglit/piglit_git.bb\n\
             @@ -1 +1 @@\n-a\n+b\n\
-            diff --git a/meta/recipes-graphics/piglit/piglit/0001-fix.patch b/meta/recipes-graphics/piglit/piglit/0001-fix.patch\n\
-            new file mode 100644\n--- /dev/null\n+++ b/meta/recipes-graphics/piglit/piglit/0001-fix.patch\n\
-            @@ -0,0 +1 @@\n+x\n";
+            diff --git a/meta/recipes-extended/zip/zip-3.0/0001-fix.patch b/meta/recipes-extended/zip/zip-3.0/0001-fix.patch\n\
+            new file mode 100644\n--- /dev/null\n+++ b/meta/recipes-extended/zip/zip-3.0/0001-fix.patch\n\
+            @@ -0,0 +1 @@\n+x\n\
+            diff --git a/meta/recipes-devtools/python/python3-subunit_1.4.6.bb b/meta/recipes-devtools/python/python3-subunit_1.4.6.bb\n\
+            --- a/meta/recipes-devtools/python/python3-subunit_1.4.6.bb\n+++ b/meta/recipes-devtools/python/python3-subunit_1.4.6.bb\n\
+            @@ -1 +1 @@\n-a\n+b\n";
         let series = crate::series::Series::parse(mail.as_bytes()).ok();
-        let dirs = changed_dirs(&series);
-        assert!(dirs.contains("meta/recipes-graphics/piglit"), "{dirs:?}");
-        // Not every recipe beside it.
-        assert!(!dirs.contains("meta/recipes-graphics"), "{dirs:?}");
+        let changed = changed_recipes(&series);
+        assert!(changes_recipe(
+            &changed,
+            "meta/recipes-graphics/piglit/piglit_git.bb"
+        ));
+        assert!(changes_recipe(
+            &changed,
+            "meta/recipes-extended/zip/zip_3.0.bb"
+        ));
+        assert!(changes_recipe(
+            &changed,
+            "meta/recipes-devtools/python/python3-subunit_1.4.6.bb"
+        ));
+        // Not every recipe beside them: python3-cython shares the directory.
+        assert!(!changes_recipe(
+            &changed,
+            "meta/recipes-devtools/python/python3-cython_3.3.0.bb"
+        ));
+        assert!(!changes_recipe(
+            &changed,
+            "meta/recipes-graphics/mesa/mesa_25.0.bb"
+        ));
+        assert_eq!(recipe_name("a/busybox.inc"), Some("busybox"));
+        assert_eq!(recipe_name("a/run-ptest"), None);
     }
 
     #[test]

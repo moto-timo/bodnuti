@@ -1,0 +1,1 @@
+**plugin:** `bodnuti_run.py --facts` (and `bodnuti check --facts`) prints the facts model review reads for each patch, the upstream commit a Backport names compared with the carried hunks, a Submitted request and whether it merged, and an upgrade's change to upstream's build files, and the review rules tell Claude to read them first.
