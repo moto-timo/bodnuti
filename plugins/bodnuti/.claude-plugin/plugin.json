@@ -1,6 +1,6 @@
 {
   "name": "bodnuti",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Review Yocto Project and OpenEmbedded patch series with bodnuti in a podman or docker container.",
   "author": {
     "name": "Tim Orling"
