@@ -24,7 +24,11 @@ permissions:
 jobs:
   wheels:
     name: wheel (${{ matrix.target }})
-    runs-on: ubuntu-24.04
+    # Each wheel builds on its own architecture, so it can be run before it
+    # is attested (designs/DESIGN.md section 3.7a). A job can queue for an
+    # arm64 runner; a stuck one fails the run instead of holding it.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write # Sigstore signs the provenance
@@ -33,10 +37,11 @@ jobs:
       matrix:
         include:
           - target: x86_64
+            runner: ubuntu-24.04
             manylinux: auto
-          # manylinux2014's cross compiler is too old for ring's aarch64
-          # assembly ("ARM assembler must define __ARM_ARCH").
+          # The published aarch64 wheels already require manylinux 2_28.
           - target: aarch64
+            runner: ubuntu-24.04-arm
             manylinux: "2_28"
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +51,11 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --locked --out dist
           manylinux: ${{ matrix.manylinux }}
+      - name: install and run
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          "$RUNNER_TEMP/venv/bin/bodnuti" --version
       - uses: actions/attest-build-provenance@v4
         if: inputs.attest
         with:

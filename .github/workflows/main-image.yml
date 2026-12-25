@@ -25,8 +25,8 @@ on:
 permissions:
   contents: read
 
-# arm64 builds under QEMU and is slow: a newer push replaces a build of an
-# older one.
+# A newer push makes the image of an older one obsolete: it replaces a
+# build still running.
 concurrency:
   group: main-image
   cancel-in-progress: true

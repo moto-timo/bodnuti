@@ -519,6 +519,17 @@ workflow that calls it. `gh attestation verify --signer-workflow` checks
 it, and the image's cosign certificate names `image.yml`; `README.md` has
 the commands. Releases up to 0.5.1 were signed by `release.yml` itself.
 
+From 0.7.0 each platform builds natively (designs/DESIGN.md section
+3.7a). Up to 0.6.2 the arm64 image built under QEMU on an amd64 runner,
+which took about an hour once trivy was compiled from source in it. Now
+`image.yml` builds amd64 on `ubuntu-24.04` and arm64 on `ubuntu-24.04-arm`,
+pushes each by digest with its own build provenance, and joins them into
+the tagged index, which is attested, signed and given its SBOMs as
+before. The aarch64 wheel builds on `ubuntu-24.04-arm` too, and both
+wheels are installed and run before they are attested. CI's image job
+builds, starts and scans the image on both, so a pull request now tests
+the arm64 image the worker runs.
+
 The repository also produces SLSA source provenance, set up with the SLSA
 source tool: rulesets keep `main` and every tag from being deleted or
 rewritten, and a workflow writes signed source provenance and a

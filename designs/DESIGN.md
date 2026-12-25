@@ -384,6 +384,116 @@ dependencies. Repos and build directories live on a mounted cache volume. On
 macOS, the documented path is `podman run … bodnuti check <msgid>`. Native
 Linux can run the binary directly.
 
+### 3.7a Building natively for arm64: image, wheels and CI (implemented)
+
+`image.yml` builds the published image for amd64 and arm64 in one job on
+an `ubuntu-24.04` runner, with arm64 under QEMU. Since 0.6.2 the image
+stage that builds trivy compiles all of trivy from source, and the build
+stage now compiles aws-lc-sys for ureq; under emulation, the image job of
+the 0.6.2 dry run took more than twice the 17 minutes of 0.6.1's. Every
+push to `main` that changes the image pays that, and a release pays it
+twice: once for the dry run and again for the tag.
+
+GitHub's `ubuntu-24.04-arm` runners are native arm64 and free for public
+repositories. Building each platform on its own architecture removes QEMU
+from the whole build, not just one stage. The aarch64 wheel and CI's
+image job move to them too, for a different reason: what the worker runs,
+the arm64 image, is never built or tested before it is merged (below).
+
+**Jobs.** `image.yml` stays the one reusable workflow that Release and
+Main image call, with the same inputs, and becomes two jobs:
+
+1. `build`, a matrix over `{arch: amd64, runner: ubuntu-24.04}` and
+   `{arch: arm64, runner: ubuntu-24.04-arm}`. Each leg builds
+   `linux/<arch>` from the `Containerfile` with buildx. When `publish` is
+   set, it pushes the image by digest only (`push-by-digest=true`, no tag),
+   attests the build provenance of that digest, and uploads the digest as
+   an artifact `digest-<arch>`. When it is not set, the leg only builds,
+   so a dry run still proves that both platforms build.
+2. `merge`, on `ubuntu-24.04`, needs both legs and runs only when
+   `publish` is set. It downloads the two digests and makes the
+   multi-platform index with `docker buildx imagetools create`, tagged with
+   every tag of the `tags` input. Then, as the single job does today, it
+   attests the build provenance of the index digest, signs the index with
+   cosign, makes the per-platform SPDX SBOMs from the pushed index with
+   trivy, attests them, and uploads them as `sbom-image`.
+
+**What stays the same.** The provenance, the SBOM attestations and the
+cosign signature are still made by `image.yml`, so the certificate still
+names that workflow and SLSA Build Level 3 holds as it does now (STATUS.md,
+"bodnuti releases"). Users verify as before: `gh attestation verify
+--signer-workflow` and the `cosign verify` of README and DEPLOY.md check
+the index digest that a tag resolves to. The per-platform provenance of
+the build legs is added on top of that, so a platform's manifest digest
+verifies too, as it does not today.
+
+A tag moves only when both platforms built and the index was pushed, as
+now: if one leg fails, `merge` does not run, and nothing is tagged. The
+leg that succeeded leaves an untagged manifest in the registry, as a
+cancelled build can today.
+
+**Wheels.** `wheels.yml` cross-compiles the aarch64 wheel with maturin
+in the manylinux 2_28 container on `ubuntu-24.04`. That takes about two
+and a half minutes and needs no emulation, so speed is not the reason to
+move it. Neither wheel is run before it is attested and published, and
+the aarch64 one cannot be, on an x86_64 runner. Each matrix leg therefore
+names its runner, `ubuntu-24.04` for x86_64 and `ubuntu-24.04-arm` for
+aarch64, builds natively in its manylinux container as now, and then
+installs the wheel into a fresh venv and runs `bodnuti --version` before
+attesting it, as CI's `Linux wheel` job already does for x86_64. A
+wheel that does not start fails the run instead of reaching the GitHub
+release. The comment that blames manylinux2014's
+cross compiler for aarch64's 2_28 goes; 2_28 stays, as moving back to
+manylinux2014 would buy glibc 2.17, which no Yocto build host needs.
+The provenance of the wheels is unchanged.
+
+**CI.** CI's `image build and scan` job builds the image for amd64 with
+`docker build`, starts bodnuti and every checker in it with `--version`,
+and scans it with `make audit-image`, on every pull request, every push
+to `main` and in the daily scan. arm64 is never built there, so a break
+only on arm64, such as a Python package without an aarch64 wheel or a
+compile failure in a native stage, first shows in the Main image build
+after the merge, which neither starts the image nor scans it before it is
+tagged `main`. The job becomes a matrix over `ubuntu-24.04` and
+`ubuntu-24.04-arm` with the same three steps, so each pull request builds,
+starts and scans the image the worker runs, and the daily scan covers the
+arm64 image's packages too. It stays `docker build` on each runner, with
+no buildx and no push.
+
+**What it gives up.** The two platforms are built on two runner images
+instead of one. `ubuntu-24.04-arm` is a partner image with fewer tools
+installed than `ubuntu-24.04`, but the build needs only Docker, buildx and
+the checkout.
+
+The arm64 runners for public repositories are a shared pool, and a job can
+wait in the queue for one when demand peaks, where QEMU on an
+`ubuntu-24.04` runner never waits longer than amd64 does. A queued job
+delays the release, the `main` image or a pull request's checks but does
+not fail them; each arm64 job gets a `timeout-minutes` so that a stuck one
+fails the run instead of holding it for hours. Pull requests from forks
+run on the same runners, which are free for them too. The first runs
+measure it: the Release dry run records how long the arm64 jobs queued and
+built, and if queueing turns out to cost more than emulation saves, the
+change is reverted.
+
+The legs share no build cache, and none is added: a cache shared across
+runs would let one run's output feed the next, and a release build should
+start from nothing.
+
+**Out of scope.** The other CI jobs (fmt, clippy and test, the build on
+rust-version, the plugin tests, the scans of the sources, fuzzing) stay on
+amd64. What differs by architecture is whether the binary and the
+checkers build and start, which the arm64 image job covers.
+
+**Changes.** `image.yml`, `wheels.yml` and the image job of `ci.yml` as
+above, and `.github/install-scanners.sh` fetches the arm64 trivy and
+gitleaks on an arm64 runner; the QEMU comments in `image.yml` and
+`main-image.yml` go, and `main-image.yml`'s `cancel-in-progress`, kept
+because the build was slow, stays, as a newer push still makes an older
+image obsolete. STATUS.md describes how the image and the
+wheels are built. To roll back, revert the commit: the image and wheels a
+user verifies have the same shape either way.
+
 ### 3.8 Untrusted input
 
 Patches come from arbitrary senders. Phase 1 never executes patched code:

@@ -74,10 +74,22 @@ jobs:
       - run: .github/install-scanners.sh
       - run: make audit
 
+  # Both platforms, each on its own architecture: the worker runs the arm64
+  # image (designs/DESIGN.md section 3.7a). A job can queue for an arm64
+  # runner; a stuck one fails the run instead of holding it.
   image:
-    name: image build and scan
+    name: image build and scan (${{ matrix.arch }})
     if: github.event_name != 'schedule' || github.event.schedule == '17 5 * * *'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t bodnuti:ci -f Containerfile .
