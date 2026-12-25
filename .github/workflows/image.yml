@@ -66,11 +66,26 @@ jobs:
           file: Containerfile
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=${{ inputs.publish }}
+      # The build's digest names a small index of the platform's manifest
+      # and buildx's attestation manifest. merge copies the manifests, not
+      # that index, into the tagged one, so attest the platform's manifest:
+      # the digest a pull for this platform resolves to.
+      - name: platform manifest
+        id: platform
+        if: inputs.publish
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+          REPO: ghcr.io/${{ github.repository }}
+        run: |
+          digest=$(docker buildx imagetools inspect --raw "$REPO@$DIGEST" |
+            jq -r --arg arch "$ARCH" '[.manifests[] | select(.platform.architecture == $arch)] | if length == 1 then .[0].digest else error("expected one \($arch) manifest") end')
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@v4
         if: inputs.publish
         with:
           subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.platform.outputs.digest }}
           push-to-registry: true
       - name: digest
         if: inputs.publish
