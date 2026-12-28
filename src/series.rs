@@ -227,13 +227,14 @@ impl Patch {
 
     /// The display name in the patch's From header, or its address when it
     /// has no name.
-    pub fn author(&self) -> Option<&str> {
+    /// Decoded here too, for records stored before headers were.
+    pub fn author(&self) -> Option<String> {
         let from = self.author_from()?.trim();
         let name = match from.rfind('<') {
             Some(start) => from[..start].trim().trim_matches('"').trim(),
             None => "",
         };
-        Some(if name.is_empty() { from } else { name })
+        Some(decode_words(if name.is_empty() { from } else { name }))
     }
 
     /// Paths the patch creates (`new file mode`), which exist in no tree
@@ -250,7 +251,8 @@ impl Patch {
     /// Paths whose extended header (between `diff --git` and the first hunk)
     /// has a line starting with `mode`.
     fn files_with_mode(&self, mode: &str) -> Vec<String> {
-        let text = String::from_utf8_lossy(&self.raw);
+        // Decoded: quoted-printable wraps a long diff --git line.
+        let text = String::from_utf8_lossy(&self.decoded()).into_owned();
         let mut out = Vec::new();
         let mut current: Option<String> = None;
         for line in text.lines() {
@@ -272,7 +274,7 @@ impl Patch {
     // ponytail: paths containing " b/" or quoted paths are misread; OE
     // metadata paths do not use them.
     pub fn changes(&self) -> Vec<(String, String)> {
-        String::from_utf8_lossy(&self.raw)
+        String::from_utf8_lossy(&self.decoded())
             .lines()
             .filter_map(|l| l.strip_prefix("diff --git a/"))
             .filter_map(|l| {
@@ -648,9 +650,87 @@ fn parse_message(raw: Vec<u8>) -> Result<Patch> {
     })
 }
 
-/// Returns an unfolded header value from the message's header block.
-// ponytail: RFC 2047 encoded words are left encoded; subjects rarely use them.
+/// Returns an unfolded header value from the message's header block,
+/// with its RFC 2047 encoded words decoded.
 fn header(text: &str, name: &str) -> Option<String> {
+    raw_header(text, name).map(|v| decode_words(&v))
+}
+
+/// RFC 2047 encoded words (`=?UTF-8?q?Jo=C3=A3o?=`) as text. UTF-8,
+/// US-ASCII and ISO-8859-1 only; any other word is left as it is.
+fn decode_words(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    let mut after_word = false;
+    while let Some(start) = rest.find("=?") {
+        let decoded = rest[start + 2..].split_once("?=").and_then(|(word, tail)| {
+            let mut parts = word.splitn(3, '?');
+            let (charset, kind, text) = (parts.next()?, parts.next()?, parts.next()?);
+            let bytes = match kind {
+                "q" | "Q" => q_decode(text)?,
+                "b" | "B" => b_decode(text)?,
+                _ => return None,
+            };
+            let text = match charset.to_ascii_lowercase().as_str() {
+                "utf-8" | "us-ascii" => String::from_utf8(bytes).ok()?,
+                "iso-8859-1" | "latin1" => bytes.iter().map(|&b| b as char).collect(),
+                _ => return None,
+            };
+            Some((text, tail))
+        });
+        let before = &rest[..start];
+        match decoded {
+            Some((text, tail)) => {
+                // Space between two encoded words is not part of the text.
+                if !(after_word && before.trim().is_empty()) {
+                    out.push_str(before);
+                }
+                out.push_str(&text);
+                rest = tail;
+                after_word = true;
+            }
+            None => {
+                out.push_str(&rest[..start + 2]);
+                rest = &rest[start + 2..];
+                after_word = false;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn q_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'_' => out.push(b' '),
+            b'=' => {
+                let hex = [bytes.next()?, bytes.next()?];
+                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            }
+            _ => out.push(b),
+        }
+    }
+    Some(out)
+}
+
+fn b_decode(text: &str) -> Option<Vec<u8>> {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0);
+    for b in text.bytes().filter(|&b| b != b'=') {
+        acc = (acc << 6) | ABC.iter().position(|&c| c == b)? as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn raw_header(text: &str, name: &str) -> Option<String> {
     let mut lines = text.lines().skip_while(|l| l.starts_with("From "));
     let mut value: Option<String> = None;
     for line in lines.by_ref() {
@@ -715,6 +795,22 @@ mod tests {
             "From 1234 Mon Sep 17 00:00:00 2001\nFrom: A Developer <a@example.org>\nSubject: {subject}\nMessage-Id: <{}@example.org>\n\n{body}\n",
             subject.len()
         )
+    }
+
+    #[test]
+    fn encoded_words_are_decoded() {
+        assert_eq!(
+            decode_words("=?UTF-8?q?Jo=C3=A3o=20Marcos=20Costa?= <j@x>"),
+            "João Marcos Costa <j@x>"
+        );
+        assert_eq!(
+            decode_words("=?utf-8?B?Sm/Do28=?= =?utf-8?q?_C?="),
+            "João C"
+        );
+        assert_eq!(decode_words("=?iso-8859-1?q?Andr=E9?="), "André");
+        // Nothing to decode, or nothing it can.
+        assert_eq!(decode_words("plain =? text"), "plain =? text");
+        assert_eq!(decode_words("=?koi8-r?q?x?="), "=?koi8-r?q?x?=");
     }
 
     #[test]
@@ -1023,7 +1119,7 @@ mod tests {
         let patch = parse_message(raw.as_bytes().to_vec()).unwrap();
         assert_eq!(patch.summary(), "glib-2.0: patch CVE-2026-1");
         assert_eq!(patch.author_email().as_deref(), Some("ann@example.org"));
-        assert_eq!(patch.author(), Some("Ann Dev"));
+        assert_eq!(patch.author().as_deref(), Some("Ann Dev"));
         // A backport sent by someone else names its author in the body.
         let raw = "From: Ann Dev <ann@example.org>\nSubject: [wrynose][PATCH] go: fix\n\n\
                    From: Khem Raj <raj.khem@gmail.com>\n\nBody.\n";
@@ -1032,11 +1128,11 @@ mod tests {
             backport.author_email().as_deref(),
             Some("raj.khem@gmail.com")
         );
-        assert_eq!(backport.author(), Some("Khem Raj"));
+        assert_eq!(backport.author().as_deref(), Some("Khem Raj"));
         let quoted = parse_message(b"From: \"Bo\" <bo@x>\nSubject: [PATCH] x\n\nx\n".to_vec());
-        assert_eq!(quoted.unwrap().author(), Some("Bo"));
+        assert_eq!(quoted.unwrap().author().as_deref(), Some("Bo"));
         let bare = parse_message(b"From: bo@x\nSubject: [PATCH] x\n\nx\n".to_vec());
-        assert_eq!(bare.unwrap().author(), Some("bo@x"));
+        assert_eq!(bare.unwrap().author().as_deref(), Some("bo@x"));
     }
 
     #[test]
@@ -1046,6 +1142,17 @@ mod tests {
                    diff --git a/files/fix.patch b/files/fix.patch\nnew file mode 100644\n";
         let patch = parse_message(raw.as_bytes().to_vec()).unwrap();
         assert_eq!(patch.added_files(), vec!["files/fix.patch"]);
+        // Quoted-printable wraps a long diff --git line (zip removal).
+        let raw = "From x Mon Sep 17 00:00:00 2001\nSubject: [PATCH] foo\n\
+                   Content-Transfer-Encoding: quoted-printable\n\n---\n\
+                   diff --git a/meta/recipes-extended/zip/zip_3.0.bb b/meta/recipes-extended=\n\
+                   /zip/zip_3.0.bb\ndeleted file mode 100644\n";
+        let patch = parse_message(raw.as_bytes().to_vec()).unwrap();
+        assert_eq!(
+            patch.deleted_files(),
+            vec!["meta/recipes-extended/zip/zip_3.0.bb"]
+        );
+        assert_eq!(patch.files(), vec!["meta/recipes-extended/zip/zip_3.0.bb"]);
     }
 
     #[test]

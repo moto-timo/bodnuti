@@ -1,0 +1,25 @@
+# Qwen3.8-27B on your own GPU through Ollama, medium reasoning, one pass.
+# Measured 2026-11-29: 14.6 tokens/s fully on a 16 GB RX 7600 XT, 2.4 on
+# a Radeon 860M laptop iGPU. Model: qwen3.8-27b.Modelfile in this
+# directory. Use with: bodnuti check --review --review-config <this file>
+[review]
+endpoint = "http://localhost:11434/v1"
+model = "bodnuti-qwen3.8-27b-48k-text"
+seed = 1                     # same request, same answer
+verify = true                # the check pass
+context_tokens = 49152       # the num_ctx of the Modelfile
+max_tokens = 16000           # Qwen3.8 thinks 1,000-7,500 tokens at medium
+timeout_seconds = 14400       # 4 h: a laptop iGPU thinks at 2-3 tokens/s
+branches = ["master"]        # stable backports get the checks only
+# guides = "~/sashiko/projects/yoctoproject/prompts"
+# docs = "~/docs-index.json"
+
+[review.check]
+endpoint = "http://localhost:11434/v1"
+model = "bodnuti-qwen3.8-27b-48k-text"
+seed = 1                     # same request, same answer
+verify = true
+tools = ["grep", "show", "log", "upstream_grep", "upstream_show", "upstream_commit"]   # upstream_* fetch over the network
+context_tokens = 49152
+max_tokens = 16000
+timeout_seconds = 14400       # 4 h: a laptop iGPU thinks at 2-3 tokens/s

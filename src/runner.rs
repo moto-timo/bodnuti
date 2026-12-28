@@ -94,6 +94,37 @@ impl Runner<'_> {
         self.config.state.join("series").join(list).join(root)
     }
 
+    /// The CHECKS a series' report was made with; current when there is
+    /// no report to tell, so a missing file never triggers a check.
+    /// Whether the series' report holds tool errors: a check that did not
+    /// run, which a newer bodnuti may fix, so it is checked again first.
+    pub fn had_tool_errors(&self, list: &str, root: &str) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Errors {
+            #[serde(default)]
+            tool_errors: Vec<serde::de::IgnoredAny>,
+        }
+        std::fs::read(self.series_dir(list, root).join("report.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Errors>(&b).ok())
+            .is_some_and(|r| !r.tool_errors.is_empty())
+    }
+
+    pub fn checks_of(&self, list: &str, root: &str) -> u32 {
+        #[derive(serde::Deserialize)]
+        struct Version {
+            #[serde(default = "one")]
+            checks: u32,
+        }
+        fn one() -> u32 {
+            1
+        }
+        std::fs::read(self.series_dir(list, root).join("report.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Version>(&b).ok())
+            .map_or(crate::report::CHECKS, |v| v.checks)
+    }
+
     /// Moves a routed, complete series on to `Checked`, `Duplicate` or
     /// `Unrouted`. An error leaves it `Complete` for the caller to retry.
     /// `members` are the other Message-IDs seen in the series, to fetch its
@@ -199,13 +230,23 @@ impl Runner<'_> {
         let last_seen = crate::lore::parse_time(&record.tracked.last_seen).unwrap_or(0);
         let since = last_seen.saturating_sub(applied::LANDED_BEFORE_CHECK_WINDOW_SECS);
         let mut before_landing = None;
+        // A landed series bodnuti checked before it landed is checked again
+        // like a partly landed one, with the checks only: the model reviews
+        // what is still under review (docs/CHECKS.md).
+        let mut landed_again = false;
+        let mut landed_before = None;
         if pull.is_none() {
             let early = applied::landed(&repo, &base, &branch, &series, &ids, since)
                 .unwrap_or_else(|err| {
                     eprintln!("bodnuti: {root}: matching landed patches: {err:#}");
                     Default::default()
                 });
-            if !early.is_empty() && early.len() == series.patches.len() {
+            let all = !early.is_empty() && early.len() == series.patches.len();
+            landed_again = all && dir.join("report.json").is_file();
+            if landed_again {
+                landed_before = Some(early.clone());
+            }
+            if all && !landed_again {
                 record.applied = early;
                 record.status = Status::Applied;
                 record.reason = Some(format!(
@@ -241,8 +282,87 @@ impl Runner<'_> {
             Some(r) if pull.is_none() && before_landing.is_none() => r.staging_refs(&branch),
             _ => Vec::new(),
         };
-        let report = self.check(&dir, &repo_name, &root, check_base, &staging)?;
+        let mut report = self.check(&dir, &repo_name, &root, check_base, &staging)?;
+        // The checks that need the network run here, on the host: the
+        // container has none (designs/PHASE4.md §12).
+        let clone = self.config.cache.join(&repo_name);
+        let found: Vec<_> = report
+            .applied
+            .iter()
+            .flat_map(|a| crate::upstream::checks(&clone, a.index, &a.commit))
+            .collect();
+        let (notes, found): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|f| crate::upstream::is_note(&f.check));
+        report.findings.extend(found);
+        report.style.extend(notes);
+        // The review context goes to the queue, not into the report.
+        let mut context = std::mem::take(&mut report.context);
+        if landed_again {
+            context.clear();
+        }
+        // A re-check replaces the applied commits: the old ones' refs
+        // would never be released.
+        let before: Vec<String> = std::fs::read(dir.join("report.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|r| r["applied"].as_array().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["commit"].as_str().map(String::from))
+            .collect();
         std::fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
+        let store = crate::review::Store::new(&self.config.state);
+        if self.config.review.is_some() {
+            // Layer 4's and the check pass's tools read the applied commits
+            // later (designs/PHASE3.md §6); a ref keeps them from git gc
+            // until the patch's review is stored, which releases it. Only
+            // patches that go to the queue.
+            for a in report
+                .applied
+                .iter()
+                .filter(|a| context.iter().any(|c| c.index == a.index))
+            {
+                if let Err(err) = crate::escalate::keep(&clone, &a.commit) {
+                    eprintln!("bodnuti: {root}: keeping patch {}: {err:#}", a.index);
+                }
+            }
+        }
+        for old in before
+            .iter()
+            .filter(|c| !report.applied.iter().any(|a| &a.commit == *c))
+        {
+            crate::escalate::release(&clone, old);
+        }
+        // Model review only for the branches it is meant for, if listed.
+        let wanted = self
+            .config
+            .review
+            .as_ref()
+            .is_some_and(|r| r.branches.is_empty() || r.branches.contains(&branch));
+        for ctx in context.into_iter().filter(|_| wanted) {
+            let queued = crate::review::Queued {
+                list: list.to_string(),
+                root: root.clone(),
+                patch_id: ids
+                    .iter()
+                    .find(|(_, i)| *i == ctx.index)
+                    .map(|(id, _)| id.clone()),
+                queued: crate::lore::now(),
+                layer1: report
+                    .findings
+                    .iter()
+                    .filter(|f| f.patch == Some(ctx.index))
+                    .cloned()
+                    .collect(),
+                context: ctx,
+                repo: Some(clone.clone()),
+            };
+            let model = self.config.review.as_ref().map_or("", |r| r.model.as_str());
+            if let Err(err) = store.enqueue(&queued, model) {
+                eprintln!("bodnuti: {root}: queueing patch for review: {err:#}");
+            }
+        }
         std::fs::write(dir.join("report.txt"), report.text())?;
         record.result = Some(CheckResult::of(&report));
         record.status = Status::Checked;
@@ -265,6 +385,11 @@ impl Runner<'_> {
                 record.applied = landed;
             }
             Err(err) => eprintln!("bodnuti: {root}: matching landed patches: {err:#}"),
+        }
+        // Checked again before its landing: it stays landed as it was.
+        if let Some(early) = landed_before {
+            record.applied = early;
+            record.status = Status::Applied;
         }
         record.reason = pull
             .map(|pr| {
@@ -454,6 +579,14 @@ impl Runner<'_> {
                 ))
                 .args(["-e", "BODNUTI_OECORE=/oecore"]);
         }
+        // A BitBake clone in the cache gives model review the final
+        // values of the variables a patch touches (designs/PHASE4.md §10).
+        let bitbake = self.config.cache.join("bitbake");
+        if self.config.review.is_some() && bitbake.join("lib/bb").is_dir() {
+            cmd.arg("-v")
+                .arg(format!("{}:/bitbake:ro", bitbake.display()))
+                .args(["-e", "BODNUTI_BITBAKE=/bitbake"]);
+        }
         let kind = self.config.repos.get(repo).map_or(Kind::Layer, |r| r.kind);
         let trivy = self.config.cache.join(TRIVY_DB);
         if kind == Kind::DjangoApp && trivy.join("db/trivy.db").is_file() {
@@ -476,6 +609,7 @@ impl Runner<'_> {
             )
             .args(base.map(|b| ["--base", b]).into_iter().flatten())
             .args(staging.iter().flat_map(|s| ["--staging", s.as_str()]))
+            .args(self.config.review.is_some().then_some("--review-context"))
             .arg(format!("/in/{root}.mbx"))
             .output()
             .context("starting the container to check the series")?;
@@ -910,6 +1044,35 @@ cp "$BODNUTI_TEST_MBOX" "$out/$name"
             "docker: Error response from daemon: pull access denied for x"
         );
         assert_eq!(last_line(b"one\ntwo\n"), "two");
+    }
+
+    #[test]
+    fn a_report_from_older_checks_is_told_apart() {
+        let (_dir, config) = setup();
+        let runner = Runner { config: &config };
+        assert_eq!(
+            runner.checks_of("l", "none@x"),
+            crate::report::CHECKS,
+            "no report"
+        );
+        let write = |root: &str, json: &str| {
+            let d = runner.series_dir("l", root);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("report.json"), json).unwrap();
+        };
+        write("old@x", r#"{"series": {}}"#);
+        assert_eq!(runner.checks_of("l", "old@x"), 1);
+        write(
+            "new@x",
+            &format!(r#"{{"checks": {}}}"#, crate::report::CHECKS),
+        );
+        assert_eq!(runner.checks_of("l", "new@x"), crate::report::CHECKS);
+        assert!(!runner.had_tool_errors("l", "new@x"));
+        write(
+            "err@x",
+            r#"{"tool_errors": [{"tool": "bodnuti", "message": "x"}]}"#,
+        );
+        assert!(runner.had_tool_errors("l", "err@x"));
     }
 
     #[test]

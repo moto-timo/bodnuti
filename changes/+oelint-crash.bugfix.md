@@ -1,0 +1,1 @@
+**check:** A crash of oelint-adv no longer leaves a series without any report: its crash message went to the container's output, ahead of the report, and is now part of the "oelint-adv exited" tool error. Its multilineindent rule, which crashed on an escaped quote in a continued value (libmoo-perl), now skips such a value, so the other rules still report.

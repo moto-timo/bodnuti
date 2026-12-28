@@ -1,0 +1,17 @@
+# Qwen3.8-27B for qwen3.8-local.toml, text only: the UD-Q3_K_XL GGUF of
+# unsloth/Qwen3.8-27B-GGUF, without the vision projector that
+# `ollama pull hf.co/...` adds and bodnuti never uses (about 0.9 GB, the
+# difference between 100% on a 16 GB GPU and a layer on the CPU).
+#   ollama create bodnuti-qwen3.8-27b-48k-text -f qwen3.8-27b.Modelfile
+# For layer 4 at xhigh, num_ctx 65536 as bodnuti-qwen3.8-27b-64k-text.
+# The path of the GGUF file you downloaded:
+FROM ./Qwen3.8-27B-UD-Q3_K_XL.gguf
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER num_ctx 49152
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER stop <|im_end|>

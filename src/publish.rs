@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Severity, Tool};
 use crate::lore;
 use crate::report::{Report, location, numbered, tool_name};
+use crate::review::{self, Explanation, Review};
 use crate::series::{counters, subject_tags};
 use crate::watch::{Config, ListState, SeriesRecord, Status};
 
@@ -43,6 +44,9 @@ struct Row<'a> {
     revisions: Vec<Revision<'a>>,
     /// For a resend, its original's result: class and label.
     original: Option<(&'static str, String)>,
+    /// The findings model review showed across its patches; None when no
+    /// patch has been reviewed (yet).
+    model: Option<usize>,
 }
 
 /// A revision of one patch of a series, sent as a reply: checked as a
@@ -233,7 +237,7 @@ impl Row<'_> {
             .join(", ")
     }
 
-    fn author(&self) -> Option<&str> {
+    fn author(&self) -> Option<String> {
         let series = &self.report.as_ref()?.series;
         series
             .cover
@@ -297,12 +301,24 @@ pub fn render(config: &Config, states: &BTreeMap<String, ListState>, now: u64) -
                 continue;
             }
             let report = read_report(&config.state, list, record)?;
+            let reviewed: Vec<Review> = if lore::safe_id(&record.tracked.root) {
+                review::Store::new(&config.state)
+                    .results(list, &record.tracked.root)
+                    .into_values()
+                    .filter(|r| r.outcome == review::Outcome::Reviewed)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let model =
+                (!reviewed.is_empty()).then(|| reviewed.iter().map(|r| r.findings.len()).sum());
             rows.push(Row {
                 list,
                 record,
                 report,
                 revisions: Vec::new(),
                 original: None,
+                model,
             });
         }
     }
@@ -572,6 +588,7 @@ fn commit_url(config: &Config, repo: Option<&str>, commit: &str) -> Option<Strin
 const LOGO: &str = include_str!("../assets/logo.svg");
 
 const STYLE: &str = r#"
+  table.index th[data-mark]::after { content: " " attr(data-mark); opacity: .5; font-size: .8em; }
   :root { --bg: #fafaf7; --fg: #1d1d1f; --muted: #6b6b70; --accent: #1f4e8c;
           --ok: #2d7a3a; --warn: #9a6a00; --error: #b3261e; --line: #e2e2dc;
           --card: #ffffff; --code: #f3f3ee; --here: #fbecc8; }
@@ -595,15 +612,16 @@ const STYLE: &str = r#"
   th, td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; }
   td.subject { overflow-wrap: anywhere; }
-  td.when, td.list, td.result, td.applied { white-space: nowrap; }
+  td.when, td.list, td.result, td.model, td.applied { white-space: nowrap; }
   table.index { table-layout: fixed; font-size: .85rem; }
   table.index th, table.index td { padding: .3rem .5rem; }
   table.index tr:hover td { background: var(--card); }
   table.index th.when { width: 8.5rem; } table.index th.list { width: 11rem; }
   table.index th.author { width: 10rem; } table.index th.result { width: 9rem; }
-  table.index th.applied { width: 8rem; }
+  table.index th.applied { width: 8rem; } table.index th.model { width: 8rem; }
   table.index td.list, table.index td.author { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .clean { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--error); }
+  td.model.found { font-weight: 600; }
   code, pre { font: .88rem/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
   .superseded { opacity: .6; }
   .revision { border-left: 3px solid var(--line); padding-left: .75rem; margin: .5rem 0; }
@@ -626,14 +644,41 @@ const STYLE: &str = r#"
   details.style { margin: .4rem 0 .8rem; }
   details.style > summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
   details.style[open] > summary { margin-bottom: .2rem; }
+  details.notes > summary { color: var(--warn); }
+  p.explain { margin: -.4rem 0 .8rem 1rem; font-size: .9rem; }
   .excerpt .ln { display: inline-block; min-width: 3.5em; padding-right: .8rem; text-align: right;
                  color: var(--muted); user-select: none; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
   dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   footer { margin-top: 2.5rem; font-size: .85rem; color: var(--muted); }
-  @media (max-width: 40rem) { .wide { display: none; }
+  /* The fixed columns take about 62rem; below 72rem the series would get
+     a sliver, so the wide ones go. */
+  @media (max-width: 72rem) { .wide { display: none; }
     table.index { table-layout: auto; } table.index th { width: auto !important; }
-    table.index td.when { white-space: normal; } }
+    table.index td.when, table.index td.result, table.index td.model { white-space: normal; } }
+"#;
+
+/// Sorts the series table by the column clicked, again for the other way;
+/// the Model review column by its count.
+const SORT: &str = r#"<script>
+document.querySelectorAll("table.index th").forEach((th, i, all) => {
+  th.style.cursor = "pointer";
+  th.title = "Sort";
+  th.dataset.mark = "\u21C5";
+  th.onclick = () => {
+    const body = th.closest("table").tBodies[0];
+    const key = r => r.cells[i].dataset.sort ?? r.cells[i].textContent.trim();
+    const up = th.dataset.up = th.dataset.up === "1" ? "0" : "1";
+    [...body.rows].slice(1).sort((a, b) => {
+      const x = key(a), y = key(b);
+      const n = x !== "" && y !== "" && !isNaN(x) && !isNaN(y) ? x - y : x.localeCompare(y);
+      return up === "1" ? n : -n;
+    }).forEach(r => body.appendChild(r));
+    all.forEach(h => { h.dataset.mark = "\u21C5"; });
+    th.dataset.mark = up === "1" ? "\u25B2" : "\u25BC";
+  };
+});
+</script>
 "#;
 
 /// The page frame. `root` is the relative path back to the site root;
@@ -692,7 +737,8 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
     }
     body.push_str(
         "<th class=\"subject\">Series</th><th class=\"wide author\">Author</th>\
-         <th class=\"result\">Result</th><th class=\"wide applied\">Upstream</th></tr>\n",
+         <th class=\"result\">Result</th><th class=\"model\">Model review</th>\
+         <th class=\"wide applied\">Upstream</th></tr>\n",
     );
     for row in rows {
         let _ = write!(
@@ -720,15 +766,28 @@ fn index_page_of(rows: &[&Row], list: Option<&str>, generated: &str) -> String {
             format!("{subject} <span class=\"muted\">({})</span>", escape(&note))
         };
         let (class, label) = row.result();
-        let author = escape(row.author().unwrap_or(""));
+        let author = escape(&row.author().unwrap_or_default());
         let _ = writeln!(
             body,
             "<td class=\"subject\">{subject}</td><td class=\"wide author\" title=\"{author}\">{author}</td>\
-             <td class=\"result {class}\">{label}</td><td class=\"wide applied\">{}</td></tr>",
+             <td class=\"result {class}\">{label}</td><td class=\"model{}\" data-sort=\"{}\">{}</td>\
+             <td class=\"wide applied\">{}</td></tr>",
+            // Findings stand out from "no findings" and the dash.
+            match row.model {
+                Some(n) if n > 0 => " warn found",
+                _ => " muted",
+            },
+            row.model.map_or("-1".to_string(), |n| n.to_string()),
+            match row.model {
+                None => "&ndash;".to_string(),
+                Some(0) => "no findings".to_string(),
+                Some(n) => plural(n, "finding"),
+            },
             row.applied()
         );
     }
     body.push_str("</table>\n");
+    body.push_str(SORT);
     let title = match list {
         Some(name) => format!("bodnuti: {}", escape(name)),
         None => "bodnuti".into(),
@@ -768,7 +827,7 @@ fn series_page(config: &Config, row: &Row, revised: Option<&Revised>, generated:
         ),
     );
     if let Some(author) = row.author() {
-        item("Author", escape(author));
+        item("Author", escape(&author));
     }
     item("Last message", timestamp(&record.tracked.last_seen));
     let style = row.report.as_ref().map_or(0, |r| r.style.len());
@@ -1062,8 +1121,15 @@ fn findings_html(
     revisions: &[Revision],
 ) -> String {
     let mut out = String::new();
+    let reviews = if lore::safe_id(&record.tracked.root) {
+        crate::review::Store::new(&config.state).results(list, &record.tracked.root)
+    } else {
+        Default::default()
+    };
     // The cover letter is the thread link above.
     for patch in &report.series.patches {
+        let review = reviews.get(&patch.index);
+        let notes = review.map_or(&[][..], |r| &r.explanations[..]);
         let subject = escape(&patch.subject);
         let title = match &patch.message_id {
             Some(id) => format!("<a href=\"{}\">{subject}</a>", escape(&lore_url(list, id))),
@@ -1097,7 +1163,7 @@ fn findings_html(
             .filter(|r| r.patch == patch.index)
             .collect();
         if revised.is_empty() {
-            out.push_str(&finding_list(record, report, &findings));
+            out.push_str(&finding_list_noted(record, report, &findings, notes));
         } else {
             // The history in order: what this revision found, then each
             // later revision (§6.3).
@@ -1111,6 +1177,9 @@ fn findings_html(
             }
         }
         out.push_str(&style_list(record, report, Some(patch.index)));
+        if let Some(review) = review {
+            out.push_str(&model_review_html(report, review));
+        }
     }
     let series: Vec<&Finding> = report
         .findings
@@ -1127,7 +1196,7 @@ fn findings_html(
         out.push_str("<h3>Fixes</h3>\n");
         for f in &report.fixed {
             // A fix's line is in the tree before the series; no excerpt.
-            out.push_str(&finding_block(report, f, "fixed", "sev-fixed", false));
+            out.push_str(&finding_block(report, f, "fixed", "sev-fixed", false, ""));
         }
     }
     if !report.tool_errors.is_empty() {
@@ -1154,6 +1223,17 @@ fn findings_html(
 }
 
 fn finding_list(record: &SeriesRecord, report: &Report, findings: &[&Finding]) -> String {
+    finding_list_noted(record, report, findings, &[])
+}
+
+/// The findings, each followed by the model's explanation of it, if any
+/// (designs/PHASE3.md §9).
+fn finding_list_noted(
+    record: &SeriesRecord,
+    report: &Report,
+    findings: &[&Finding],
+    notes: &[Explanation],
+) -> String {
     let mut out = String::new();
     for f in findings {
         if already_applied(record, f) {
@@ -1170,37 +1250,195 @@ fn finding_list(record: &SeriesRecord, report: &Report, findings: &[&Finding]) -
             Severity::Info => "sev-info",
         };
         let badge = format!("{:?}", f.severity).to_lowercase();
-        out.push_str(&finding_block(report, f, &badge, class, true));
+        out.push_str(&finding_block(report, f, &badge, class, true, ""));
+        for n in notes
+            .iter()
+            .filter(|n| n.check == f.check && n.file == f.file && n.line == f.line)
+        {
+            let fix = if n.fix.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " <span class=\"muted\">Fix:</span> {}",
+                    escape(n.fix.trim())
+                )
+            };
+            let _ = writeln!(
+                out,
+                "<p class=\"explain\"><span class=\"muted\">Model, unverified:</span> {}{fix}</p>",
+                escape(n.text.trim())
+            );
+        }
     }
     out
+}
+
+/// A patch's model review, collapsed under its deterministic findings and
+/// marked unverified (designs/PHASE3.md §9). Never part of the result.
+fn model_review_html(report: &Report, review: &Review) -> String {
+    let model = escape(&review.model);
+    let (summary, body) = match &review.outcome {
+        review::Outcome::Reviewed => {
+            let mut body = String::new();
+            for m in &review.findings {
+                let class = match m.finding.severity {
+                    Severity::Error => "sev-error",
+                    Severity::Warning => "sev-warn",
+                    Severity::Info => "sev-info",
+                };
+                let badge = format!(
+                    "{}, {} confidence{}",
+                    format!("{:?}", m.finding.severity).to_lowercase(),
+                    m.confidence,
+                    if m.votes.is_some() {
+                        ", checked twice by the same model"
+                    } else {
+                        ""
+                    }
+                );
+                body.push_str(&finding_block(
+                    report,
+                    &m.finding,
+                    &badge,
+                    class,
+                    false,
+                    &m.evidence,
+                ));
+            }
+            if review.findings.is_empty() {
+                body.push_str("<p class=\"muted\">No findings.</p>\n");
+            }
+            (plural(review.findings.len(), "finding"), body)
+        }
+        review::Outcome::NotReviewed { reason } => (
+            "not reviewed".to_string(),
+            format!("<p class=\"muted\">Not reviewed: {}</p>\n", escape(reason)),
+        ),
+        review::Outcome::Skipped { reason } => (
+            "skipped".to_string(),
+            format!("<p class=\"muted\">Skipped: {}</p>\n", escape(reason)),
+        ),
+    };
+    let stats = escape(&review_stats(review));
+    // On hover, and inside too, as a phone has no hover.
+    let (title, line) = if stats.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(" title=\"{stats}\""),
+            format!("<p class=\"muted\">{stats}</p>\n"),
+        )
+    };
+    // Findings show open; a review without any stays folded.
+    let open = if review.findings.is_empty() {
+        ""
+    } else {
+        " open"
+    };
+    format!(
+        "<details class=\"style model\"{open}><summary{title}>Model review ({model}): {summary}</summary>\n\
+         <p class=\"muted\">Found by a model, not checked by a person; not counted in the result.</p>\n\
+         {line}{body}</details>\n"
+    )
+}
+
+/// What a model review cost and decided, in one line: time, tokens,
+/// confidence, layer 4, the check pass and the context's notes. Empty
+/// for older results.
+fn review_stats(review: &Review) -> String {
+    let mut parts = Vec::new();
+    if review.seconds > 0 {
+        let (m, s) = (review.seconds / 60, review.seconds % 60);
+        parts.push(if m > 0 {
+            format!("took {m} min {s} s")
+        } else {
+            format!("took {s} s")
+        });
+    }
+    if review.completion_tokens > 0 {
+        parts.push(format!(
+            "{} tokens read, {} written",
+            review.prompt_tokens, review.completion_tokens
+        ));
+    }
+    if let Some(c) = &review.confidence {
+        parts.push(format!("confidence {c}"));
+    }
+    if let Some(e) = &review.escalation {
+        parts.push(format!("layer 4: {e}"));
+    }
+    let refuted = review
+        .dropped
+        .iter()
+        .filter(|d| d.starts_with("refuted by the check pass"))
+        .count();
+    if refuted > 0 {
+        parts.push(format!("{refuted} refuted when the model checked again"));
+    }
+    if !review.prompt.is_empty() {
+        parts.push(format!("prompt {}", review.prompt));
+    }
+    parts.extend(review.notes.iter().cloned());
+    let mut line = parts.join("; ");
+    if let Some(first) = line.get(..1) {
+        line = first.to_uppercase() + &line[1..];
+    }
+    line
 }
 
 /// A patch's style findings (`patch` None: the series'), collapsed in a
 /// `<details>` element that opens without JavaScript (designs/PHASE2.md
 /// §6.1.1). Empty when there are none.
 fn style_list(record: &SeriesRecord, report: &Report, patch: Option<u32>) -> String {
-    let style: Vec<&Finding> = report.style.iter().filter(|f| f.patch == patch).collect();
-    if style.is_empty() {
-        return String::new();
+    // The upstream notes (code beside an upstream claim) are for a
+    // reviewer to look at: shown open, apart from the style notes.
+    let (notes, style): (Vec<&Finding>, Vec<&Finding>) = report
+        .style
+        .iter()
+        .filter(|f| f.patch == patch)
+        .partition(|f| f.check.starts_with("bodnuti.upstream."));
+    let mut out = String::new();
+    if !notes.is_empty() {
+        out.push_str(&format!(
+            "<details class=\"style notes\" open><summary>{}: does the code match its upstream claim? Not counted</summary>\n{}</details>\n",
+            plural(notes.len(), "upstream note"),
+            finding_list(record, report, &notes)
+        ));
     }
-    format!(
-        "<details class=\"style\"><summary>Show {}</summary>\n{}</details>\n",
-        plural(style.len(), "style finding"),
-        finding_list(record, report, &style)
-    )
+    if !style.is_empty() {
+        out.push_str(&format!(
+            "<details class=\"style\"><summary>Show {}</summary>\n{}</details>\n",
+            plural(style.len(), "style finding"),
+            finding_list(record, report, &style)
+        ));
+    }
+    out
 }
 
 /// One finding as a block (designs/PHASE2.md §6.1): a header with the
 /// badge, tool, check id and location; the message with its line breaks;
-/// and, with `excerpt`, the recorded lines of the patched file around it.
-fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt: bool) -> String {
+/// and, with `excerpt`, the recorded lines of the patched file around it,
+/// or a model's `quote`: the lines it cites, as the request held them.
+fn finding_block(
+    report: &Report,
+    f: &Finding,
+    badge: &str,
+    class: &str,
+    excerpt: bool,
+    quote: &str,
+) -> String {
     let mut out = format!("<div class=\"finding {class}\">\n<div class=\"finding-head\">");
     let _ = write!(
         out,
         "<span class=\"badge\">{}</span> <span class=\"tool\">{}</span> <code class=\"check\">{}</code>",
         escape(badge),
-        tool_name(f.tool),
-        escape(&f.check)
+        // "model" and the kind of defect, not "llm llm.message".
+        if f.tool == Tool::Llm {
+            "model".to_string()
+        } else {
+            tool_name(f.tool)
+        },
+        escape(f.check.strip_prefix("llm.").unwrap_or(&f.check))
     );
     if let Some(place) = location(f) {
         let _ = write!(out, " <span class=\"where\">{}</span>", escape(&place));
@@ -1223,6 +1461,13 @@ fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt
         }
         out.push_str("</pre>\n");
     }
+    if !quote.trim().is_empty() {
+        out.push_str("<pre class=\"excerpt\">");
+        for text in quote.trim_matches('\n').lines() {
+            let _ = write!(out, "<span class=\"line\">{}</span>", escape(text));
+        }
+        out.push_str("</pre>\n");
+    }
     out.push_str("</div>\n");
     out
 }
@@ -1230,7 +1475,6 @@ fn finding_block(report: &Report, f: &Finding, badge: &str, class: &str, excerpt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::finding::Tool;
     use crate::series::{Patch, Series};
     use crate::track::Tracked;
     use crate::watch::Landed;
@@ -1261,6 +1505,7 @@ mod tests {
 
     fn report(findings: Vec<Finding>) -> Report {
         Report {
+            checks: crate::report::CHECKS,
             series: Series {
                 cover: None,
                 patches: vec![Patch {
@@ -1283,6 +1528,8 @@ mod tests {
             style: vec![],
             excerpts: Default::default(),
             staged: None,
+            context: Vec::new(),
+            review: Vec::new(),
         }
     }
 
@@ -1315,12 +1562,149 @@ mod tests {
             report: Some(report(vec![])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         let html = index_page(&[row], None, "now");
-        assert!(!html.contains("<script>"), "{html}");
+        assert!(!html.contains("<script>alert"), "{html}");
         assert!(!html.contains("<b>"), "{html}");
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("<meta http-equiv=\"refresh\" content=\"300\">"));
+    }
+
+    fn model_review(outcome: review::Outcome) -> Review {
+        let mut f = apply_failure();
+        f.tool = Tool::Llm;
+        f.check = "llm.dependency".into();
+        f.severity = Severity::Warning;
+        f.file = Some("a.bb".into());
+        f.line = Some(3);
+        f.message = "missing <script>alert(1)</script> dependency".into();
+        Review {
+            index: 1,
+            model: "glm<b>".into(),
+            outcome,
+            findings: vec![review::ModelFinding {
+                finding: f,
+                category: "dependency".into(),
+                confidence: "high".into(),
+                evidence: String::new(),
+                votes: None,
+            }],
+            explanations: vec![],
+            dropped: vec![],
+            notes: Vec::new(),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            confidence: None,
+            prompt: "v2".into(),
+            min_confidence: "medium".into(),
+            escalation: None,
+            seconds: 0,
+        }
+    }
+
+    #[test]
+    fn upstream_notes_show_open_apart_from_style() {
+        let mut r = report(vec![]);
+        let mut note = apply_failure();
+        note.check = "bodnuti.upstream.backport-differs".into();
+        note.patch = Some(1);
+        r.style = vec![note];
+        let rec = record(Status::Checked, &[]);
+        let html = style_list(&rec, &r, Some(1));
+        assert!(
+            html.starts_with("<details class=\"style notes\" open><summary>1 upstream note"),
+            "{html}"
+        );
+        assert!(!html.contains("style finding"), "{html}");
+    }
+
+    #[test]
+    fn model_review_with_findings_is_open_escaped_and_marked_unverified() {
+        let r = report(vec![]);
+        let html = model_review_html(&r, &model_review(review::Outcome::Reviewed));
+        assert!(
+            html.starts_with(
+                "<details class=\"style model\" open><summary title=\"Prompt v2\">Model review (glm&lt;b&gt;): 1 finding</summary>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("not checked by a person"), "{html}");
+        // The lines a model quotes show as code, escaped like everything else.
+        let mut quoted = model_review(review::Outcome::Reviewed);
+        quoted.findings[0].evidence = "+DEPENDS += \"<x>\"\n+RDEPENDS += \"y\"\n".into();
+        let html = model_review_html(&r, &quoted);
+        assert!(
+            html.contains(
+                "<pre class=\"excerpt\"><span class=\"line\">+DEPENDS += &quot;&lt;x&gt;&quot;</span>\
+                 <span class=\"line\">+RDEPENDS += &quot;y&quot;</span></pre>"
+            ),
+            "{html}"
+        );
+        let mut timed = model_review(review::Outcome::Reviewed);
+        (timed.seconds, timed.prompt_tokens, timed.completion_tokens) = (754, 20000, 6000);
+        timed.dropped = vec!["refuted by the check pass: x".into()];
+        timed.notes = vec!["no BitBake values: x".into()];
+        assert_eq!(
+            review_stats(&timed),
+            "Took 12 min 34 s; 20000 tokens read, 6000 written; \
+             1 refuted when the model checked again; prompt v2; no BitBake values: x"
+        );
+        assert!(html.contains("warning, high confidence"), "{html}");
+        assert!(!html.contains("checked twice"), "{html}");
+        assert!(
+            html.contains(
+                "<span class=\"tool\">model</span> <code class=\"check\">dependency</code>"
+            ),
+            "{html}"
+        );
+        let mut confirmed = model_review(review::Outcome::Reviewed);
+        confirmed.findings[0].votes = Some([1, 1]);
+        let html = model_review_html(&r, &confirmed);
+        assert!(
+            html.contains("high confidence, checked twice by the same model"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<script>") && !html.contains("<b>"),
+            "{html}"
+        );
+
+        let not = model_review(review::Outcome::NotReviewed {
+            reason: "HTTP 500".into(),
+        });
+        let html = model_review_html(&r, &not);
+        assert!(html.contains("): not reviewed</summary>"), "{html}");
+        assert!(html.contains("Not reviewed: HTTP 500"), "{html}");
+        let skipped = model_review(review::Outcome::Skipped {
+            reason: "waited".into(),
+        });
+        assert!(model_review_html(&r, &skipped).contains("): skipped</summary>"));
+    }
+
+    #[test]
+    fn explanations_follow_the_finding_they_explain() {
+        let f = apply_failure();
+        let r = report(vec![f.clone()]);
+        let rec = record(Status::Checked, &[]);
+        let note = Explanation {
+            check: f.check.clone(),
+            file: f.file.clone(),
+            line: f.line,
+            text: "It <i>conflicts</i>.".into(),
+            fix: "Rebase.".into(),
+        };
+        let other = Explanation {
+            check: "other".into(),
+            ..note.clone()
+        };
+        let html = finding_list_noted(&rec, &r, &[&f], &[note, other]);
+        let block = html.find("<div class=\"finding").unwrap();
+        let explain = html.find("<p class=\"explain\">").expect("no explanation");
+        assert!(block < explain, "{html}");
+        assert_eq!(html.matches("class=\"explain\"").count(), 1, "{html}");
+        assert!(html.contains("It &lt;i&gt;conflicts&lt;/i&gt;."), "{html}");
+        assert!(html.contains("Fix:</span> Rebase."), "{html}");
     }
 
     #[test]
@@ -1392,6 +1776,7 @@ mod tests {
             report: Some(report(vec![apply_failure()])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         assert_eq!(row.outcome(), Outcome::AlreadyApplied);
         assert_eq!(row.applied(), "applied");
@@ -1403,6 +1788,7 @@ mod tests {
             report: Some(report(vec![apply_failure()])),
             revisions: Vec::new(),
             original: None,
+            model: None,
         };
         assert_eq!(
             row.outcome(),
@@ -1411,6 +1797,37 @@ mod tests {
                 total: 1
             }
         );
+    }
+
+    #[test]
+    fn the_index_shows_what_model_review_found() {
+        let rec = record(Status::Checked, &[]);
+        let row = |model| Row {
+            list: "l",
+            record: &rec,
+            report: Some(report(vec![])),
+            revisions: Vec::new(),
+            original: None,
+            model,
+        };
+        let rows = [row(None), row(Some(0)), row(Some(2))];
+        let html = index_page_of(&rows.iter().collect::<Vec<_>>(), Some("l"), "now");
+        assert!(html.contains("<th class=\"model\">Model review</th>"));
+        // Sorted by count, a dash first.
+        // Sorted by count, a dash first; findings stand out.
+        for (class, n, cell) in [
+            ("muted", -1, "&ndash;"),
+            ("muted", 0, "no findings"),
+            ("warn found", 2, "2 findings"),
+        ] {
+            assert!(
+                html.contains(&format!(
+                    "<td class=\"model {class}\" data-sort=\"{n}\">{cell}</td>"
+                )),
+                "{cell}"
+            );
+        }
+        assert!(html.contains("table.index th"), "the table sorts");
     }
 
     #[test]
@@ -1443,6 +1860,7 @@ mod tests {
                 report: None,
                 revisions: Vec::new(),
                 original: None,
+                model: None,
             };
             assert_eq!(row.outcome(), outcome, "{status:?}");
         }

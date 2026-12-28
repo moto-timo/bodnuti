@@ -1,0 +1,1 @@
+**check:** shellcheck no longer fails on a commented-out function in a class, or on an `:append` or `:prepend` written in Python that extends a Python task, such as one setting `os.environ` from `d.expand()`; such series showed their shell as not checked.

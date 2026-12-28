@@ -1,0 +1,1 @@
+**poll:** An AutoBuilder failure is shown as a series' own only when it is in a recipe the series changes, not in any recipe sharing its directory: a failure in python3-cython was tied to every series that changed another recipe in recipes-devtools/python.

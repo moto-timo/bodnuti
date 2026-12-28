@@ -100,6 +100,8 @@ def main(argv=None):
                     help="run the container without network; not with --message-id")
     ap.add_argument("--staging", action="append", help="bodnuti --staging, may repeat")
     ap.add_argument("--json", action="store_true", help="JSON report")
+    ap.add_argument("--facts", action="store_true",
+                    help="also print the facts model review reads (upstream commit, build diff), on stderr")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     args = ap.parse_args(argv)
     if args.no_network and args.message_id:
@@ -153,6 +155,8 @@ def main(argv=None):
             opts += ["--staging", s]
         if args.json:
             opts.append("--json")
+        if args.facts:
+            opts.append("--facts")
 
         cmd = container_command(engine, f"{IMAGE}:{args.tag}", work, opts + inputs, env, pull,
                                 network=not args.no_network)

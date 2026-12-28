@@ -430,6 +430,7 @@ mod tests {
                 repo: Some("oe".into()),
                 reason: None,
                 attempts: 0,
+                failed_checks: 0,
                 result: None,
                 branch: Some(branch.into()),
                 applied: BTreeMap::new(),

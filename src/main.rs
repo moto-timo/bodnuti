@@ -2,11 +2,14 @@
 
 mod applied;
 mod autobuilder;
+mod bitbake;
 mod ci;
+mod context;
 mod cppcheck;
 mod django;
 mod djlint;
 mod docs;
+mod escalate;
 mod finding;
 mod git;
 mod json;
@@ -18,10 +21,13 @@ mod pins;
 mod publish;
 mod pull;
 mod report;
+mod review;
 mod ruff;
 mod runner;
 mod shell;
 mod srcuri;
+mod upstream;
+mod verify;
 mod watch;
 mod workspace;
 
@@ -87,6 +93,10 @@ struct PollArgs {
     /// not checked again.
     #[arg(long, conflicts_with = "dry_run")]
     backfill_hours: Option<u64>,
+    /// Check these series (by root Message-ID) again in this run, before
+    /// any other, whatever checks they were made with.
+    #[arg(long, conflicts_with = "dry_run")]
+    recheck: Vec<String>,
     /// With --dry-run: lore inbox names, e.g. openembedded-core.
     lists: Vec<String>,
 }
@@ -115,7 +125,7 @@ fn poll(args: PollArgs) -> Result<()> {
             let new = state.ingest(&entries, now, config.settle_minutes * 60);
             state.route(list, &config.repos);
             state.save(&config.state, &list.name)?;
-            check_ready(&config, list, &mut state)?;
+            check_ready(&config, list, &mut state, &args.recheck)?;
             let count = |status| state.series.values().filter(|r| r.status == status).count();
             println!(
                 "{}: {} messages, {new} new series; {} waiting, {} checked, {} duplicate, {} unrouted, {} no patches, {} failed",
@@ -149,6 +159,13 @@ fn poll(args: PollArgs) -> Result<()> {
     autobuilder::pin_staging_tips(&config);
     if let Err(err) = autobuilder::poll(&config, now) {
         eprintln!("bodnuti: AutoBuilder: {err:#}");
+    }
+    // Model review after checking, within its time slice (designs/PHASE3.md
+    // §3); a failure is logged and does not fail the poll.
+    if let Some(review) = &config.review
+        && let Err(err) = review::run(review, &config.state, now)
+    {
+        eprintln!("bodnuti: review: {err:#}");
     }
     if failed > 0 {
         anyhow::bail!("{failed} of {} lists failed", config.lists.len());
@@ -257,14 +274,78 @@ fn publish(args: PublishArgs) -> Result<()> {
     Ok(())
 }
 
+/// Series checked again per list and run when the checks changed.
+const RECHECKS_PER_RUN: usize = 12;
+
 /// Fetches and checks every routed, complete series on the list, oldest
 /// first, saving the state after each so a crash loses at most one check.
 fn check_ready(
     config: &watch::Config,
     list: &watch::ListConfig,
     state: &mut watch::ListState,
+    recheck: &[String],
 ) -> Result<()> {
     let runner = runner::Runner { config };
+    // Series another model reviewed are checked and reviewed again, such as
+    // after a switch from a hosted model to a local one.
+    if let Some(review) = &config.review {
+        let store = review::Store::new(&config.state);
+        // A review by another model goes, whatever the series' state: a
+        // series still checked is reviewed again, one that has landed
+        // shows no model review rather than the other model's.
+        for r in state.series.values_mut() {
+            if store.forget_other(&list.name, &r.tracked.root, &review.model)
+                && r.status == watch::Status::Checked
+            {
+                r.status = watch::Status::Complete;
+            }
+        }
+    }
+    // A series checked with older checks is checked again, so a new check
+    // reaches every report: an open one, and a landed one bodnuti checked
+    // before it landed, against the tree before it (checks only). A few a
+    // run, so a new check does not hold the pages back for hours, newest
+    // first; but every series whose checks did not all run, as its page
+    // shows no result.
+    let mut older: Vec<(bool, std::cmp::Reverse<String>, String)> = state
+        .series
+        .values()
+        .filter(|r| match r.status {
+            watch::Status::Checked | watch::Status::Applied => {
+                runner.checks_of(&list.name, &r.tracked.root) < report::CHECKS
+            }
+            // A failure may be one a newer bodnuti fixed.
+            watch::Status::Failed => r.failed_checks < report::CHECKS,
+            _ => false,
+        })
+        .map(|r| {
+            (
+                !runner.had_tool_errors(&list.name, &r.tracked.root),
+                std::cmp::Reverse(r.tracked.last_seen.clone()),
+                r.tracked.root.clone(),
+            )
+        })
+        .collect();
+    older.sort();
+    let errored = older.iter().filter(|(clean, ..)| !clean).count();
+    for (_, _, root) in older.into_iter().take(errored.max(RECHECKS_PER_RUN)) {
+        if let Some(r) = state.series.get_mut(&root) {
+            r.status = watch::Status::Complete;
+            r.attempts = 0;
+        }
+    }
+    // Asked for by hand: checked again whatever their checks.
+    for root in recheck {
+        if let Some(r) = state.series.get_mut(root)
+            && matches!(
+                r.status,
+                watch::Status::Checked | watch::Status::Applied | watch::Status::Failed
+            )
+        {
+            r.status = watch::Status::Complete;
+            r.attempts = 0;
+        }
+    }
     let mut ready: Vec<(String, String)> = state
         .series
         .values()
@@ -289,6 +370,7 @@ fn check_ready(
             record.reason = Some(format!("{err:#}"));
             if record.attempts >= watch::MAX_ATTEMPTS {
                 record.status = watch::Status::Failed;
+                record.failed_checks = report::CHECKS;
             }
         }
         println!(
@@ -410,6 +492,66 @@ struct CheckArgs {
     /// target repository, when it is openembedded-core.
     #[arg(long, env = "BODNUTI_OECORE")]
     oecore: Option<PathBuf>,
+    /// A BitBake checkout: with the review context, add the final values
+    /// of the variables a patch touches, parsed before and after it in a
+    /// sandbox (designs/PHASE4.md §10). Unset: none.
+    #[arg(long, env = "BODNUTI_BITBAKE")]
+    bitbake: Option<PathBuf>,
+    /// Skip the checks that need the network: whether a Backport's commit
+    /// is in an upstream release and whether a Submitted pull request was
+    /// merged (designs/PHASE4.md §12). Skipped in the check container,
+    /// which has no network; the watcher runs them on the host.
+    #[arg(long)]
+    offline: bool,
+    /// Also gather the context model review needs for each patch
+    /// (designs/PHASE3.md §4) into the JSON report.
+    #[arg(long)]
+    review_context: bool,
+    /// Print to stderr the facts model review gathers for each patch, for a
+    /// reviewer to read: the upstream commit a Backport names compared with
+    /// the carried hunks, a Submitted request's code and whether it merged,
+    /// what an upgrade changes in upstream's build files, and with
+    /// BODNUTI_BITBAKE the final values of the variables the patch touches.
+    /// The Claude Code plugin passes them to Claude.
+    #[arg(long)]
+    facts: bool,
+    /// With --review: review only these patches, by number (e.g. 2,5), to
+    /// measure a model on chosen patches of a long series.
+    #[arg(long, value_delimiter = ',')]
+    review_patches: Vec<u32>,
+    /// Write each patch's layer 3 request (designs/PHASE3.md §5.1) to
+    /// DIR/<patch>.json, as review sends it: with the guides and docs of
+    /// --review-config, without the review rules, which go to the check
+    /// pass. With --review it is also sent.
+    #[arg(long, value_name = "DIR")]
+    review_requests: Option<PathBuf>,
+    /// Also review each patch with a model (designs/PHASE3.md §7), with the
+    /// [review] settings of --review-config, or --review-endpoint and
+    /// --review-model. Model findings never change the exit status. The
+    /// series and its context are sent to the endpoint.
+    #[arg(long)]
+    review: bool,
+    /// With --review, judge these findings with the check pass instead of
+    /// reviewing: a JSON list of reviews, as a report's "review" holds.
+    /// Patches without one are skipped. For measuring the check pass on
+    /// findings whose truth is known.
+    #[arg(long, value_name = "FILE")]
+    review_findings: Option<PathBuf>,
+    /// A TOML file with a [review] table, such as the watcher's watch.toml.
+    #[arg(long, default_value = "~/.config/bodnuti/watch.toml")]
+    review_config: PathBuf,
+    /// An OpenAI-compatible endpoint, such as Ollama's
+    /// http://localhost:11434/v1. Overrides --review-config's, and then
+    /// sends no API key.
+    #[arg(long)]
+    review_endpoint: Option<String>,
+    /// The model to review with. Overrides --review-config's.
+    #[arg(long)]
+    review_model: Option<String>,
+    /// The documentation index of bench/phase3/docs_index.py, for
+    /// --review and --review-requests. Overrides --review-config's docs.
+    #[arg(long, value_name = "FILE")]
+    review_docs: Option<PathBuf>,
     /// The shellcheck command, split on whitespace.
     #[arg(
         long,
@@ -640,6 +782,22 @@ fn sibling(program: &str) -> String {
 }
 
 fn check(args: CheckArgs) -> Result<Report> {
+    // --review-requests writes the request as review sends it: with the
+    // guides and docs the review config names, without the review rules.
+    let request_config = args
+        .review_requests
+        .as_ref()
+        .and_then(|_| review_config(&args).ok());
+    let request_guides = request_config.as_ref().and_then(|c| c.guides.clone());
+    // Before any work, so a missing setting fails at once.
+    let review_config = args.review.then(|| review_config(&args)).transpose()?;
+    let doc_index = args
+        .review_docs
+        .clone()
+        .or_else(|| review_config.as_ref().and_then(|c| c.docs.clone()))
+        .or_else(|| request_config.as_ref().and_then(|c| c.docs.clone()))
+        .map(|p| context::Docs::load(&watch::expand(&p)))
+        .transpose()?;
     let python = args.python.unwrap_or_else(|| sibling("python3"));
     let b4 = args.b4.unwrap_or_else(|| sibling("b4"));
     let series = match args.input.as_slice() {
@@ -677,7 +835,7 @@ fn check(args: CheckArgs) -> Result<Report> {
     let patchtest = Patchtest {
         python: python.clone(),
         oecore_target: same(&oecore, &args.repo),
-        oecore,
+        oecore: oecore.clone(),
         mbox_only: !args.kind.is_layer(),
     };
     let (mut findings, patchtest_counts) = match patchtest.run(&args.repo, &workspace.base, &series)
@@ -707,7 +865,12 @@ fn check(args: CheckArgs) -> Result<Report> {
         python: python.clone(),
     };
     let ruff = ruff::Ruff {
+        program: args.ruff.clone().unwrap_or_else(|| sibling("ruff")),
+        layer: false,
+    };
+    let layer_ruff = ruff::Ruff {
         program: args.ruff.unwrap_or_else(|| sibling("ruff")),
+        layer: true,
     };
     let djlint = djlint::Djlint {
         program: args.djlint.unwrap_or_else(|| sibling("djlint")),
@@ -723,7 +886,7 @@ fn check(args: CheckArgs) -> Result<Report> {
         program: args.cppcheck,
     };
     let checkers: Vec<&dyn Checker> = match args.kind {
-        Kind::Layer => vec![&oelint, &shellcheck, &docs],
+        Kind::Layer => vec![&oelint, &shellcheck, &layer_ruff, &docs],
         Kind::DjangoApp => vec![&shellcheck, &ruff, &djlint, &pins, &django],
         Kind::Python => vec![&shellcheck, &ruff, &json::Json],
         Kind::C => vec![&shellcheck, &cppcheck],
@@ -737,17 +900,189 @@ fn check(args: CheckArgs) -> Result<Report> {
     findings.sort_by(|a, b| {
         (a.patch, a.severity, &a.file, a.line).cmp(&(b.patch, b.severity, &b.file, b.line))
     });
+    if !args.offline && std::env::var_os("BODNUTI_SANDBOXED").is_none() {
+        for a in &linted.applied {
+            findings.extend(upstream::checks(&workspace.path(), a.index, &a.commit));
+        }
+    }
     // Style findings are kept apart and not counted (designs/PHASE2.md
     // §6.1.1).
-    let (style, findings): (Vec<Finding>, Vec<Finding>) = findings
-        .into_iter()
-        .partition(|f| f.tool == Tool::Oelint && oelint::is_style(&f.check));
+    let (style, mut findings): (Vec<Finding>, Vec<Finding>) = findings.into_iter().partition(|f| {
+        (f.tool == Tool::Oelint && oelint::is_style(&f.check)) || upstream::is_note(&f.check)
+    });
+    let mut context = Vec::new();
+    if args.review_context || args.review || args.review_requests.is_some() || args.facts {
+        for a in &linted.applied {
+            match context::gather(&workspace.path(), a.index, &a.commit) {
+                Ok(mut c) => {
+                    if let Some(bb) = &args.bitbake {
+                        match bitbake::values(
+                            &workspace.path(),
+                            &a.commit,
+                            &c.diff,
+                            bb,
+                            &oecore,
+                            &series.branch_candidates(),
+                        ) {
+                            Ok(Some(v)) => {
+                                if !v.text.is_empty() {
+                                    c.add("bitbake", "values", &v.text);
+                                }
+                                for (recipe, error) in v.broken {
+                                    findings.push(Finding {
+                                        tool: Tool::Bodnuti,
+                                        check: "bodnuti.bitbake.parse".into(),
+                                        severity: finding::Severity::Error,
+                                        patch: Some(a.index),
+                                        file: Some(recipe),
+                                        line: None,
+                                        message: format!(
+                                            "BitBake no longer parses the recipe: {error}"
+                                        ),
+                                    });
+                                }
+                            }
+                            Ok(None) => {}
+                            // Context for the model only: a note on its
+                            // review, never a check that did not run.
+                            Err(err) => c.notes.push(format!("no BitBake values: {err:#}")),
+                        }
+                    }
+                    context::add_series(&mut c, &series);
+                    if let Some(index) = &doc_index {
+                        context::add_docs(&mut c, index);
+                    }
+                    context.push(c)
+                }
+                Err(err) => tool_errors.push(ToolError {
+                    tool: Tool::Bodnuti,
+                    message: format!("review context for patch {}: {err:#}", a.index),
+                }),
+            }
+        }
+    }
+    if args.facts {
+        for ctx in &mut context {
+            if !args.offline {
+                upstream::add_commits(ctx, &workspace.path());
+                upstream::add_build_diff(ctx, &workspace.path());
+            }
+            for item in ctx
+                .items
+                .iter()
+                .filter(|i| i.kind == "bitbake" || i.kind.starts_with("upstream-"))
+            {
+                eprintln!(
+                    "== facts, patch {}: {} {}\n{}\n",
+                    ctx.index,
+                    item.kind,
+                    item.path,
+                    item.text.trim_end()
+                );
+            }
+        }
+    }
+    if let Some(dir) = &args.review_requests {
+        std::fs::create_dir_all(dir)?;
+        for ctx in &context {
+            let layer1: Vec<Finding> = findings
+                .iter()
+                .filter(|f| f.patch == Some(ctx.index))
+                .cloned()
+                .collect();
+            let request = review::messages(ctx, &layer1, request_guides.as_deref(), false);
+            std::fs::write(
+                dir.join(format!("{}.json", ctx.index)),
+                serde_json::to_vec(&request)?,
+            )?;
+        }
+    }
     let excerpts = report::excerpts(
         &workspace.path(),
         &findings.iter().chain(&style).cloned().collect::<Vec<_>>(),
     );
 
+    let mut review = Vec::new();
+    if let Some(config) = &review_config {
+        let client = review::Client::new(config)?;
+        let escalation = review::escalation_client(config)?;
+        let checker = config
+            .check
+            .as_deref()
+            .map(review::Client::new)
+            .transpose()?;
+        let tree = workspace.path();
+        let given: Option<Vec<review::Review>> = args
+            .review_findings
+            .as_ref()
+            .map(|f| -> Result<_> { Ok(serde_json::from_slice(&std::fs::read(f)?)?) })
+            .transpose()?;
+        let (mut down, mut why_down) = (0, String::new());
+        for ctx in context
+            .iter()
+            .filter(|c| args.review_patches.is_empty() || args.review_patches.contains(&c.index))
+        {
+            if down >= review::DOWN_AFTER {
+                review.push(review::Review::not_reviewed(
+                    ctx.index,
+                    &client.model,
+                    &format!("not asked: no answer twice in a row ({why_down})"),
+                ));
+                continue;
+            }
+            let layer1: Vec<Finding> = findings
+                .iter()
+                .filter(|f| f.patch == Some(ctx.index))
+                .cloned()
+                .collect();
+            let given = match &given {
+                Some(given) => match given.iter().find(|r| r.index == ctx.index) {
+                    Some(r) => Some(r.clone()),
+                    None => continue,
+                },
+                None => None,
+            };
+            let q = review::Queued {
+                list: String::new(),
+                root: String::new(),
+                patch_id: None,
+                queued: 0,
+                layer1,
+                context: ctx.clone(),
+                repo: Some(tree.clone()),
+            };
+            let answer = review::pipeline(
+                &client,
+                checker.as_ref().unwrap_or(&client),
+                escalation.as_ref(),
+                config,
+                &q,
+                config.guides.as_deref(),
+                given,
+                std::time::Instant::now() + std::time::Duration::from_secs(3600),
+            );
+            down = match &answer {
+                Err(review::CallError::Unavailable(e)) => {
+                    why_down = e.clone();
+                    down + 1
+                }
+                _ => 0,
+            };
+            review.push(answer.unwrap_or_else(|e| {
+                let why = match e {
+                    review::CallError::RateLimited => "rate limited".to_string(),
+                    review::CallError::Unavailable(e) | review::CallError::Failed(e) => e,
+                };
+                review::Review::not_reviewed(ctx.index, &client.model, &why)
+            }));
+        }
+        if !args.review_context {
+            context.clear();
+        }
+    }
+
     Ok(Report {
+        checks: report::CHECKS,
         series,
         base: workspace.base.clone(),
         applied: linted.applied,
@@ -758,7 +1093,52 @@ fn check(args: CheckArgs) -> Result<Report> {
         style,
         excerpts,
         staged,
+        context,
+        review,
     })
+}
+
+/// The [review] settings for `check --review`: the file's, with the
+/// endpoint and model given on the command line taking precedence. A
+/// different endpoint does not get the file's key.
+fn review_config(args: &CheckArgs) -> Result<review::ReviewConfig> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        review: Option<review::ReviewConfig>,
+    }
+    let path = watch::expand(&args.review_config);
+    let from_file = match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            toml::from_str::<File>(&text)
+                .with_context(|| format!("parsing {}", path.display()))?
+                .review
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut config = match (from_file, &args.review_endpoint) {
+        (Some(mut c), Some(endpoint)) => {
+            if c.endpoint != *endpoint {
+                c.api_key_file = None;
+            }
+            c.endpoint = endpoint.clone();
+            c
+        }
+        (Some(c), None) => c,
+        (None, Some(endpoint)) => review::ReviewConfig::local(endpoint),
+        (None, None) => anyhow::bail!(
+            "--review needs a [review] table in {} or --review-endpoint",
+            path.display()
+        ),
+    };
+    if let Some(model) = &args.review_model {
+        config.model = model.clone();
+    }
+    if config.model.is_empty() {
+        anyhow::bail!("--review needs a model: --review-model or model in [review]");
+    }
+    config.guides = config.guides.map(|g| watch::expand(&g));
+    Ok(config)
 }
 
 fn main() -> ExitCode {
@@ -808,6 +1188,65 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn review_args(file: &str, endpoint: Option<&str>, model: Option<&str>) -> CheckArgs {
+        let mut argv = vec!["bodnuti", "check", "--repo", ".", "--review"];
+        argv.extend(["--review-config", file]);
+        argv.extend(endpoint.into_iter().flat_map(|e| ["--review-endpoint", e]));
+        argv.extend(model.into_iter().flat_map(|m| ["--review-model", m]));
+        argv.push("x.mbx");
+        match Cli::parse_from(argv).command {
+            Command::Check(args) => *args,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn the_review_profiles_parse() {
+        for entry in std::fs::read_dir("config/review").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                let c = review_config(&review_args(path.to_str().unwrap(), None, None));
+                assert!(c.is_ok(), "{}: {:?}", path.display(), c.err());
+            }
+        }
+    }
+
+    #[test]
+    fn another_review_endpoint_does_not_get_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("watch.toml");
+        std::fs::write(
+            &file,
+            "image = \"x\"\n[review]\nendpoint = \"https://hosted/v1\"\n\
+             api_key_file = \"/k\"\nmodel = \"big\"\n",
+        )
+        .unwrap();
+        let file = file.to_str().unwrap();
+        let c = review_config(&review_args(file, None, None)).unwrap();
+        assert_eq!(c.api_key_file.as_deref(), Some(Path::new("/k")));
+        let c = review_config(&review_args(
+            file,
+            Some("http://localhost:11434/v1"),
+            Some("m"),
+        ))
+        .unwrap();
+        assert_eq!(c.api_key_file, None);
+        assert_eq!(
+            (c.endpoint.as_str(), c.model.as_str()),
+            ("http://localhost:11434/v1", "m")
+        );
+        let missing = dir.path().join("none.toml");
+        assert!(review_config(&review_args(missing.to_str().unwrap(), None, None)).is_err());
+        assert!(
+            review_config(&review_args(
+                missing.to_str().unwrap(),
+                Some("http://l/v1"),
+                None
+            ))
+            .is_err()
+        );
+    }
 
     fn patch(changes: &str) -> crate::series::Patch {
         let raw = format!("From x Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n{changes}");

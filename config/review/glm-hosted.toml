@@ -1,0 +1,22 @@
+# GLM-5.3 on FriendliAI for the review and the check pass. About a minute
+# and $0.14 a patch on the 2026 logic patches. The key file holds only
+# the token and must be mode 600.
+[review]
+endpoint = "https://api.friendli.ai/serverless/v1"
+api_key_file = "~/.config/bodnuti/review.key"
+model = "zai-org/GLM-5.3"
+reasoning_effort = "low"     # GLM ignores enable_thinking
+verify = true
+context_tokens = 131072
+timeout_seconds = 600
+
+[review.check]
+endpoint = "https://api.friendli.ai/serverless/v1"
+api_key_file = "~/.config/bodnuti/review.key"
+model = "zai-org/GLM-5.3"
+reasoning_effort = "low"
+verify = true
+tools = ["grep", "show", "log", "upstream_grep", "upstream_show"]
+context_tokens = 131072
+max_tokens = 16000
+timeout_seconds = 600

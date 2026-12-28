@@ -36,6 +36,19 @@ const SUPPRESSED: &[&str] = &["oelint.vars.homepageping", "oelint.bbclass.unders
 /// commits, October 2026); the rest made up about 470 of the 919 findings
 /// on the first 397 published series.
 const STYLE: &[&str] = &[
+    // Advice maintainers give often but not always: a fifth of merged git
+    // URIs have no tag.
+    "bodnuti.git-tag",
+    // An empty PACKAGECONFIG side is a defect only where upstream has an
+    // option for it; the model judges that with upstream's build files.
+    "bodnuti.packageconfig-auto",
+    // Accepted with a reason in the commit, which oelint does not see.
+    "bodnuti.conditional-patch",
+    // A sed of a build file substituting a value only known at build
+    // time is accepted; libgcc and libmd do so.
+    "bodnuti.sed-build-files",
+    // A comment usually says why; go-common.inc does without.
+    "bodnuti.strip-reason",
     "oelint.var.order",
     "oelint.var.filesoverride",
     "oelint.var.override",
@@ -197,19 +210,32 @@ impl Oelint {
             return Ok(Vec::new());
         }
         let out = tempfile::NamedTempFile::new()?;
-        let status = Command::new(&self.program)
+        let rules = custom_rules()?;
+        let run = Command::new(&self.program)
             .current_dir(tree)
             .args(["--quiet", "--relpaths", "--release", &self.release])
+            .arg(format!(
+                "--customrules={}",
+                rules.path().join(RULES).display()
+            ))
             .args(extra)
             .args(["--outputformat", "gitlab-codequality", "--output"])
             .arg(out.path())
             .args(args)
-            .status()
+            // Its crash report goes to stdout, which in the container is
+            // the report bodnuti check --json writes.
+            .output()
             .with_context(|| format!("running {}", self.program))?;
         // 0 is clean and 1 means findings; anything else is a usage error or
         // a crash, which must not read as a clean result.
-        if !matches!(status.code(), Some(0 | 1)) {
-            bail!("{} exited with {status}", self.program);
+        if !matches!(run.status.code(), Some(0 | 1)) {
+            let said = String::from_utf8_lossy(&run.stdout);
+            bail!(
+                "{} exited with {}: {}",
+                self.program,
+                run.status,
+                said.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("")
+            );
         }
         let json = std::fs::read_to_string(out.path())?;
         if json.trim().is_empty() {
@@ -220,6 +246,24 @@ impl Oelint {
             .filter(|f| !suppressed(&f.check))
             .collect())
     }
+}
+
+/// bodnuti's own oelint-adv rules, a package oelint-adv imports by its
+/// directory name (designs/PHASE4.md §2).
+const RULES: &str = "bodnuti_rules";
+
+/// The rules written to a temporary directory for one run: they ship in
+/// the binary, so a check needs no file beside it.
+fn custom_rules() -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let pkg = dir.path().join(RULES);
+    std::fs::create_dir(&pkg)?;
+    std::fs::write(pkg.join("__init__.py"), "")?;
+    std::fs::write(
+        pkg.join("rules.py"),
+        include_str!("../assets/oelint/bodnuti_rules/rules.py"),
+    )?;
+    Ok(dir)
 }
 
 #[derive(Deserialize)]
@@ -280,6 +324,212 @@ fn parse(json: &str) -> Result<Vec<Finding>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// bodnuti's own rules, through the real oelint-adv when it is
+    /// installed (CI and the image have it; a bare checkout may not).
+    #[test]
+    fn the_custom_rules_find_what_maintainers_ask_for() {
+        let program = std::env::var("BODNUTI_OELINT").unwrap_or_else(|_| "oelint-adv".into());
+        if Command::new(&program).arg("--version").output().is_err() {
+            eprintln!("skipped: no {program}");
+            return;
+        }
+        let tree = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let p = tree.path().join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(
+            "recipes/b/boardid_1.15.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"git://github.com/x/b.git;protocol=https;branch=main \\\n\
+             file://CVE-2026-35093.patch file://fix.patch\"\n\
+             SRCREV = \"0123456789abcdef0123456789abcdef01234567\"\nPV = \"1.15.0\"\n",
+        );
+        write(
+            "recipes/b/boardid/CVE-2026-35093.patch",
+            "Upstream-Status: Backport\nCVE: CVE-2025-35093\n",
+        );
+        write(
+            "recipes/b/boardid/fix.patch",
+            "Upstream-Status: Backport [https://github.com/x/y/commit/0123456789abcdef0123]\n",
+        );
+        write(
+            "recipes/c/python3-construct_2.10.70.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"git://github.com/c/c.git;protocol=https;branch=main;tag=v${PV}\"\nPV = \"1.0+git\"\n",
+        );
+        write(
+            "recipes/g/gst_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             SRC_URI = \"https://github.com/o/r/archive/v${PV}.tar.gz\"\n\
+             ANY_OF_DISTRO_FEATURES = \"x11 wayland\"\n\
+             PACKAGECONFIG[hotdoc] = \"-Dhotdoc=enabled,,hotdoc-native\"\n",
+        );
+        write(
+            "recipes/p/p_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"GPLv2\"\ninherit pythonnative\n\
+             PACKAGECONFIG = \"a\"\nPACKAGECONFIG:append:class-target = \" d\"\n\
+             DEPENDS:remove = \"zlib\"\nSRC_URI:append:libc-musl = \" file://musl.patch\"\n",
+        );
+        write(
+            "recipes/q/q_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             # (example: 'License-Update: copyright years updated.')\n\
+             DEPENDS = \"pkgconfig-native gettext-native zlib\"\nRDEPENDS:${PN} += \"bash\"\n\
+             EXTRA_OECONF = \"--with-foo=${RECIPE_SYSROOT}/usr\"\n\
+             do_configure:prepend() {\n    sed -i -e 's/a/b/' ${S}/configure.ac\n}\n",
+        );
+        write(
+            "recipes/r/r_2.1.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             RDEPENDS:${PN} += \"glibc-utils locale-base-en-us\"\n\
+             RDEPENDS:${PN}:append:libc-glibc = \" glibc-gconv-utf-16\"\n\
+             CVE_VERSION = \"2.1\"\nSRC_URI = \"file://fix.patch\"\n\
+             do_install() {\n    install -m 0644 ${WORKDIR}/r.service ${D}${systemd_system_unitdir}\n}\n",
+        );
+        write(
+            "recipes/r/r/fix.patch",
+            "Subject: x\n\nSent: https://github.com/o/r/pull/12\n\nUpstream-Status: Pending\n---\n",
+        );
+        write(
+            "recipes/s/s_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nINHIBIT_PACKAGE_STRIP = \"1\"\n\
+             # firmware blobs stay as shipped\nINHIBIT_PACKAGE_DEBUG_SPLIT = \"1\"\n\
+             SRC_URI = \"gomod://example.com/m;version=v1.0.0 gomod://example.com/m;version=v1.1.0\"\n",
+        );
+        write(
+            "recipes/t/t_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\n\
+             PACKAGECONFIG[x] = \"--with-x,--with-x,libx\"\n\
+             SRC_URI = \"file://a.patch file://b.patch file://a.patch\"\n\
+             EXTRA_OECONF = \"--with-libdir=${libdir_native}\"\n",
+        );
+        write(
+            "recipes/t/t/a.patch",
+            "Upstream-Status: Backport [https://sources.debian.org/patches/t/1.0/fix.patch]\n",
+        );
+        write("recipes/t/t/b.patch", "Upstream-Status: Backport\n");
+        write(
+            "recipes/u/u-native_1.0.bb",
+            "SUMMARY = \"x\"\nLICENSE = \"MIT\"\nSRC_URI = \"file://here.patch file://gone.patch\"\n",
+        );
+        write(
+            "recipes/u/u/here.patch",
+            "Upstream-Status: Inappropriate [oe specific]\n",
+        );
+        // oelint-adv's multilineindent rule crashed on an escaped quote in
+        // a continued value, as in libmoo-perl's DESCRIPTION.
+        write(
+            "recipes/v/v_1.0.bb",
+            "SUMMARY = \"x\"\nDESCRIPTION = \"a subset of \\\"Moose\\\" \\\noptimised.\"\n\
+             LICENSE = \"MIT\"\nRDEPENDS:${PN} = \"bash\"\n",
+        );
+        let o = Oelint {
+            program,
+            release: "latest".into(),
+        };
+        let found = o
+            .lint_files(
+                tree.path(),
+                &[
+                    "recipes/b/boardid_1.15.0.bb".into(),
+                    "recipes/c/python3-construct_2.10.70.bb".into(),
+                    "recipes/g/gst_1.0.bb".into(),
+                    "recipes/p/p_1.0.bb".into(),
+                    "recipes/q/q_1.0.bb".into(),
+                    "recipes/r/r_2.1.bb".into(),
+                    "recipes/s/s_1.0.bb".into(),
+                    "recipes/t/t_1.0.bb".into(),
+                    "recipes/u/u-native_1.0.bb".into(),
+                    "recipes/v/v_1.0.bb".into(),
+                ],
+            )
+            .unwrap();
+        let ids = |file: &str| -> Vec<&str> {
+            let mut v: Vec<&str> = found
+                .iter()
+                .filter(|f| f.file.as_deref() == Some(file) && f.check.starts_with("bodnuti."))
+                .map(|f| f.check.as_str())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            ids("recipes/b/boardid_1.15.0.bb"),
+            [
+                "bodnuti.backport-hash",
+                "bodnuti.backport-source",
+                "bodnuti.cve-tag",
+                "bodnuti.git-tag",
+                "bodnuti.pv-redundant"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/c/python3-construct_2.10.70.bb"),
+            ["bodnuti.pv"]
+        );
+        assert_eq!(
+            ids("recipes/v/v_1.0.bb"),
+            ["bodnuti.bash-rdepends"],
+            "the other rules still run"
+        );
+        assert_eq!(
+            ids("recipes/g/gst_1.0.bb"),
+            [
+                "bodnuti.features-check",
+                "bodnuti.github-archive",
+                "bodnuti.packageconfig-auto"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/p/p_1.0.bb"),
+            [
+                "bodnuti.conditional-patch",
+                "bodnuti.license-spdx",
+                "bodnuti.overridable-defaults",
+                "bodnuti.python2",
+                "bodnuti.srcuri-missing-file"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/q/q_1.0.bb"),
+            [
+                "bodnuti.bash-rdepends",
+                "bodnuti.devtool-leftovers",
+                "bodnuti.sed-build-files",
+                "bodnuti.sysroot-paths",
+                "bodnuti.tool-depends"
+            ]
+        );
+        assert_eq!(
+            ids("recipes/r/r_2.1.bb"),
+            [
+                "bodnuti.cve-version",
+                "bodnuti.glibc",
+                "bodnuti.pending-submitted",
+                "bodnuti.systemd-units"
+            ]
+        );
+        assert_eq!(ids("recipes/s/s_1.0.bb"), ["bodnuti.strip-reason"]);
+        assert_eq!(
+            ids("recipes/t/t_1.0.bb"),
+            [
+                "bodnuti.backport-source",
+                "bodnuti.backport-source",
+                "bodnuti.native-paths",
+                "bodnuti.packageconfig-fields",
+                "bodnuti.srcuri-duplicate"
+            ]
+        );
+        // here.patch is found in u/, the directory of BPN u.
+        assert_eq!(
+            ids("recipes/u/u-native_1.0.bb"),
+            ["bodnuti.srcuri-missing-file"]
+        );
+        assert!(is_style("bodnuti.git-tag"));
+    }
 
     const FIXTURE: &str = include_str!("../tests/fixtures/oelint-codequality.json");
 
